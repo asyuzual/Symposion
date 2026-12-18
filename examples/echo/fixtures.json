@@ -1,0 +1,7 @@
+{
+  "success": "{\"type\":\"progress\"}\n{\"type\":\"done\",\"answer\":\"Hello\",\"thread\":\"s1\",\"tokens\":{\"inputTokens\":14,\"cachedInputTokens\":4,\"outputTokens\":2}}",
+  "partial": "{\"type\":\"progress\",\"answer\":\"draft\"}",
+  "failed": "{\"type\":\"error\",\"answer\":\"do not publish\"}",
+  "quota": "{\"type\":\"limit\"}",
+  "resumeArg": "--resume"
+}

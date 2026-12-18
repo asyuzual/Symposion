@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'sha256-<!-- HASH -->'; connect-src 'self'; form-action 'none'">
+<title>Symposion — Save a seat for Socrates.</title>
+<link rel="icon" href="data:,">
+<style><!-- STYLE --></style>
+</head>
+<body>
+<header class="nav">
+  <a class="brand-wordmark" id="brandHome" aria-label="Symposion home" href="#new">
+    <svg class="glass" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.45" aria-hidden="true">
+        <defs><clipPath id="insideCup"><path d="M3 10C3 5.35 33 5.35 33 10C31 19 26 25.7 18 25.7S5 19 3 10Z"/></clipPath></defs>
+        <g class="wine-layer" clip-path="url(#insideCup)">
+          <g class="pour"><g class="ripples">
+            <path class="liquid" d="M-24 9q8-2 16 0t16 0 16 0 16 0 16 0 16 0v30h-96Z"/>
+            <path class="crest-line" d="M-24 9q8-2 16 0t16 0 16 0 16 0 16 0 16 0"/>
+          </g></g>
+        </g>
+        <g class="cup-detail"><path d="M18 24v6m-7 1q7-2 14 0"/><ellipse class="ring" style="--r:4" cx="18" cy="10.0" rx="15" ry="3.5"/><ellipse class="ring" style="--r:3" cx="18" cy="13.05" rx="14" ry="3.5"/><ellipse class="ring" style="--r:2" cx="18" cy="16.1" rx="12" ry="3.5"/><ellipse class="ring" style="--r:1" cx="18" cy="19.15" rx="9" ry="3.5"/><ellipse class="ring" style="--r:0" cx="18" cy="22.2" rx="5" ry="3.5"/></g><circle class="ember" stroke="none" cx="18" cy="6" r="2.7"/></svg><span class="word">Symposion</span><span class="welcome-line" aria-hidden="true">Save a seat for Socrates.</span>
+  </a>
+  <nav class="nav-actions">
+    <button id="trigger" aria-label="Search discussions and commands" title="Search and commands" aria-haspopup="dialog"><svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M16.75 10.25a6.75 6.75 0 1 1-13.5 0 6.75 6.75 0 1 1 13.5 0ZM15.35 15.35l5.2 5.2"/></svg><kbd id="keyHint" hidden>⌘K</kbd></button>
+    <button id="btnMobileNew" hidden>New discussion</button>
+    <button id="tone" title="Switch theme" aria-label="Switch theme"><svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M12 3.6a8.4 8.4 0 0 1 0 16.8Z" fill="currentColor"/></svg></button>
+  </nav>
+</header>
+<dialog class="command" id="palette" aria-label="Search discussions and commands">
+  <div class="query-row">
+    <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+    <input id="query" type="search" maxlength="512" autocomplete="off" role="combobox" aria-label="Search discussions and commands" aria-expanded="false" aria-autocomplete="list" aria-controls="picks" placeholder="Search discussions or commands…" />
+    <button id="exitSearch" aria-label="Close search"><span>Esc</span></button>
+  </div>
+  <div id="picks" role="listbox" aria-label="Search results"></div>
+</dialog>
+<div class="shell">
+  <main class="stage">
+    <section id="historyView" hidden aria-labelledby="historyTitle">
+      <div class="history-head">
+        <button id="btnCloseRail" aria-label="Back" title="Back"><svg width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m6 6-6-6 6-6"/></svg></button>
+        <h1 id="historyTitle">History</h1>
+        <button id="btnNewBanquet"><svg width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5v14"/></svg>New discussion</button>
+      </div>
+      <div class="history-search">
+        <svg width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M16.75 10.25a6.75 6.75 0 1 1-13.5 0 6.75 6.75 0 1 1 13.5 0ZM15.35 15.35l5.2 5.2"/></svg>
+        <input id="historyFilter" type="search" maxlength="512" autocomplete="off" aria-label="Search history" placeholder="Search discussions and decisions…" />
+      </div>
+      <div id="banquetList"></div>
+      <section id="savedGroup" hidden><h2>Saved decisions</h2><div id="railPrecedents"></div></section>
+      <p id="noMatches" role="status" hidden></p>
+    </section>
+    <section id="viewWelcome" class="welcome-wrap">
+      <h1 hidden>Start a discussion</h1>
+      <div class="host-sheet">
+        <textarea id="newGoal" class="question-input" rows="1" aria-label="Your question" placeholder="What’s on your mind?" autocomplete="off"></textarea>
+        <div class="lower">
+          <div class="left-tools">
+            <div id="guestGrid" class="guest-grid" role="group" aria-label="Invite guests"></div>
+          </div>
+          <div class="send-tools">
+            <button id="options" class="small-action" title="Files and options" aria-label="Files and options" aria-expanded="false" aria-controls="files"><svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h4m5 0h9M3 17h10m5 0h3M7 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0m6 10a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg></button>
+            <button id="btnTakeSeat" class="send" aria-label="Start discussion" title="Start discussion"><svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-6.5 6.5L12 4l6.5 6.5"/></svg></button>
+          </div>
+        </div>
+        <div id="files" hidden>
+          <div class="setting choose-mode"><span class="setting-title">Mode</span>
+            <div><div class="text-choice" role="radiogroup" aria-label="Discussion mode" data-for="newMode"><input type="hidden" id="newMode" value="debate"/><label class="choice"><input type="radio" name="newMode-pick" value="debate" checked/><span>Debate</span></label><label class="choice"><input type="radio" name="newMode-pick" value="review"/><span>Review</span></label><label class="choice"><input type="radio" name="newMode-pick" value="handoff"/><span>Handoff</span></label><label class="choice"><input type="radio" name="newMode-pick" value="freeform"/><span>Freeform</span></label></div><p class="hint" id="modeHint" aria-live="polite">Compare views, then discuss.</p></div>
+          </div>
+          <div class="setting"><label for="newWorkspace" class="setting-title">Workspace</label>
+            <input id="newWorkspace" type="text" spellcheck="false" placeholder="Current folder" autocomplete="off" />
+          </div>
+          <div class="setting"><label class="setting-title" for="newPinFile">Attach</label>
+            <input type="text" id="newPinFile" spellcheck="false" placeholder="Add a file path…" autocomplete="off" />
+          </div>
+          <div class="settings-end">
+            <label class="check-inline" title="Ask each guest before showing them other replies"><input type="checkbox" id="optBlindStart" checked/><span>Start independently</span></label>
+            <button id="btnOpenSetup" title="<!-- DIRECTORY -->">Connections <svg width="14" height="14" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6m-10 0h10v10"/></svg></button>
+          </div>
+        </div>
+        <div id="seatCost" role="status" hidden></div>
+        <div id="welcomeStatus" role="alert" style="margin-top:12px;font-size:var(--ui);color:var(--terracotta)"></div>
+      </div>
+      <section class="recent">
+        <div class="recents-title"><button id="btnToggleRail" title="View history"><span id="recentTitle">Recent</span><svg width="13" height="13" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button></div>
+        <div id="recentList"></div>
+      </section>
+    </section>
+
+    <!-- Banquet Folio View -->
+    <section id="viewBanquet" style="display:none;">
+          <header class="folio-header">
+            <button class="back" id="backHome"><svg width="15" height="15" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m6 6-6-6 6-6"/></svg> Back</button>
+            <h1 class="folio-question" id="folioGoal"></h1>
+            <div id="folioBanner"></div>
+          </header>
+      <div id="thinkingArea"></div>
+      <div class="mobile-tabs">
+        <button class="mobile-tab active" data-pane="discourse" aria-pressed="true">Discussion</button>
+        <button class="mobile-tab" data-pane="marginalia" aria-pressed="false">Notes</button>
+        <button id="btnInviteModal" title="Invite a guest" aria-label="Invite a guest"><svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M14 20v-1.7a4.3 4.3 0 0 0-4.3-4.3H6.3A4.3 4.3 0 0 0 2 18.3V20M11.6 7.1a3.6 3.6 0 1 1-7.2 0 3.6 3.6 0 1 1 7.2 0ZM19 7v7m-3.5-3.5h7"/></svg></button>
+        <details class="popover" id="moreActions">
+          <summary aria-label="More discussion actions" title="More actions"><svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><circle cx="4" cy="10" r="1.3"/><circle cx="10" cy="10" r="1.3"/><circle cx="16" cy="10" r="1.3"/></svg></summary>
+          <div class="action-list">
+            <button id="btnRunBlind">Blind review</button>
+            <button id="btnConcludeModal">Conclude</button>
+            <a id="btnExportMd" href="#" download>Export Markdown</a>
+          </div>
+        </details>
+      </div>
+      <div class="banquet-shell" id="banquetShell" data-pane="discourse">
+        <article class="folio">
+          <div id="discourseList" class="discourse"></div>
+
+          <div class="composer">
+            <textarea aria-label="Write a reply" id="humanBody" rows="1" placeholder="Write a reply…"></textarea>
+            <div class="reply-controls">
+              <div id="intentTabs"><div class="text-choice" role="radiogroup" aria-label="Reply type" data-for="intentChoice"><input type="hidden" id="intentChoice" value="proposal"/><label class="choice"><input type="radio" name="intentChoice-pick" value="proposal" checked/><span>Proposal</span></label><label class="choice"><input type="radio" name="intentChoice-pick" value="critique"/><span>Critique</span></label><label class="choice"><input type="radio" name="intentChoice-pick" value="question"/><span>Question</span></label><label class="choice"><input type="radio" name="intentChoice-pick" value="decision"/><span>Decision</span></label><label class="choice"><input type="radio" name="intentChoice-pick" value="fyi"/><span>Note</span></label></div></div>
+              <button class="send" id="btnPostHuman" aria-label="Send reply" title="Send reply"><svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-6.5 6.5L12 4l6.5 6.5"/></svg></button>
+            </div>
+          </div>
+        </article>
+
+        <!-- Notes -->
+        <aside class="margin notebook" aria-label="Notes and decisions">
+          <section id="noteDecisions" class="note-group" hidden>
+            <h2 class="notes-label">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m2.5 8 3.4 3.5 7.6-8"/></svg>
+              <span id="decisionHeading">Decision</span>
+            </h2>
+            <div id="decisionList"></div>
+          </section>
+          <section class="note-group" id="openGroup">
+            <div class="notes-line">
+              <h2 class="notes-label">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.3"/></svg>
+                <span id="questionHeading">Open questions</span>
+              </h2>
+              <button id="btnAddCrux" class="notes-add"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v11M2.5 8h11"/></svg>Add question</button>
+            </div>
+            <div id="marginaliaCruxes"></div>
+          </section>
+          <section class="note-group" id="objectionsGroup" hidden>
+            <div class="notes-line"><h2 class="notes-label">Objections</h2><span id="objCounts"></span></div>
+            <div id="marginaliaObjections"></div>
+          </section>
+          <section id="pinGroup" class="note-group" hidden>
+            <div class="notes-line"><h2 class="notes-label">Shared files &amp; notes</h2><button class="notes-add" id="btnMorePins">+ Pin</button></div>
+            <div id="marginaliaPins"></div>
+          </section>
+          <section class="notes-index" aria-label="Supporting details">
+            <details id="testGroup" hidden>
+              <summary>Test results<span id="testCount"></span></summary>
+              <div id="testList"></div>
+            </details>
+            <details id="verifiedGroup" hidden>
+              <summary>Verified objections<span id="verifiedCount"></span></summary>
+              <div id="verifiedList"></div>
+            </details>
+            <details id="blockPrecedents" hidden>
+              <summary>Related decisions<span id="precedentCount"></span></summary>
+              <div id="marginaliaPrecedents"></div>
+            </details>
+            <details id="guestGroup" hidden>
+              <summary>Guests<span id="guestCount"></span></summary>
+              <div id="marginaliaGuests"></div>
+            </details>
+            <details id="costPanel" hidden>
+              <summary>Usage by client</summary>
+              <div id="routeTotals"></div>
+            </details>
+            <button id="btnPinModal" class="notes-add">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5.5 8.5 4.9-4.9a2 2 0 0 1 2.9 2.9l-6 6a3.4 3.4 0 0 1-4.8-4.8L9 1.3"/></svg>Pin a file or note
+            </button>
+          </section>
+        </aside>
+
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="modal-backdrop" id="modalBlind" role="dialog" aria-modal="true" aria-labelledby="blindTitle">
+  <div class="modal">
+    <h2 id="blindTitle">Independent reviews</h2>
+    <p class="modal-lead">Each selected client starts a fresh session using its own quota. The prompt includes the goal and pins, with no previous discussion.</p>
+    <div id="blindChoices"></div>
+    <div class="modal-foot">
+      <button class="btn" data-close="modalBlind">Cancel</button>
+      <button class="btn btn-primary" id="btnConfirmBlind" disabled>Choose guests</button>
+    </div>
+  </div>
+</div>
+<!-- Invite Guest Modal -->
+<div class="modal-backdrop" id="modalInvite" role="dialog" aria-modal="true" aria-labelledby="inviteTitle">
+  <div class="modal">
+    <h2 id="inviteTitle">Invite a guest</h2>
+    <div class="invite-body">
+  
+    <div class="field invite-clients">
+      <div class="text-choice" role="radiogroup" aria-label="Guest" data-for="invRuntime"><input type="hidden" id="invRuntime" value="codex"/><label class="choice"><input type="radio" name="invRuntime-pick" value="codex" checked/><span>Codex</span></label><label class="choice"><input type="radio" name="invRuntime-pick" value="antigravity"/><span>Antigravity</span></label><label class="choice"><input type="radio" name="invRuntime-pick" value="claude"/><span>Claude Code</span></label><!-- ADAPTERS --></div>
+    </div>
+    <div class="field">
+      <p id="invRoute" aria-live="polite" style="font-size:var(--ui);color:var(--terracotta);margin:0 0 10px"></p>
+      <textarea id="invInstruction" aria-label="Question for guest" rows="2" placeholder="What would you like to ask?"></textarea>
+    </div>
+    <details class="disclosure" id="invExtra"><summary>More options</summary>
+    <div class="inv-identities">
+      <div class="field">
+        <label for="invHandle">Name</label>
+        <input id="invHandle" type="text" placeholder="Optional" />
+      </div>
+      <div class="field">
+        <label for="invModel">Model</label>
+        <input id="invModel" type="text" placeholder="Default" />
+      </div>
+    </div>
+    <div class="inv-prefs">
+      <label class="check-inline"><input type="checkbox" id="invBlind" /><span>Hide earlier replies</span></label>
+      <label class="check-inline"><input type="checkbox" id="invNoPrec" /><span>Hide past decisions</span></label>
+      <label class="check-inline"><input type="checkbox" id="invCompact" /><span>Skip repeated context</span></label>
+    </div>
+    <details class="disclosure" style="margin-top:6px;">
+      <summary>Invite via MCP</summary>
+      <p style="font-size:var(--ui);color:var(--ink-2);margin:8px 0 6px;">Paste into Claude Desktop (after running Setup MCP):</p>
+      <pre id="mcpCopyPrompt" style="font-family:var(--mono);font-size:var(--ui);background:var(--linen);padding:10px;border-radius:6px;white-space:pre-wrap;margin:0;"></pre>
+    </details>
+    </details>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-close="modalInvite">Cancel</button>
+      <button class="btn btn-primary" id="btnConfirmInvite">Invite</button>
+    </div>
+  </div>
+</div>
+
+<!-- Conclude the Evening Modal -->
+<div class="modal-backdrop" id="modalConclude" role="dialog" aria-modal="true" aria-labelledby="concludeTitle">
+  <div class="modal">
+    <h2 id="concludeTitle">Conclude the evening</h2>
+    <p class="modal-lead">Summarize the outcome. You can save one decision for future discussions.</p>
+    <div id="concludeResidueSummary" style="font-size:var(--ui);background:var(--linen);padding:11px 13px;border-radius:6px;margin-bottom:14px;"></div>
+    <div class="field">
+      <label for="concludeSummary">Summary (optional)</label>
+      <textarea id="concludeSummary" rows="3" placeholder="Key conclusions and what remains for the owner…"></textarea>
+    </div>
+    <div class="field">
+      <label for="concludePrecedent">Decision to reuse in future reviews (optional)</label>
+      <input id="concludePrecedent" type="text" placeholder="e.g. Keep legacy media inline until measured payload exceeds 1 MB." />
+    </div>
+    <div class="field">
+      <label for="concludeReopen">When should we revisit it?</label>
+      <input id="concludeReopen" type="text" placeholder="e.g. Reconsider when measured GET /api/memos exceeds 1 MB or 10ms CPU." />
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-close="modalConclude">Cancel</button>
+      <button class="btn btn-primary" id="btnConfirmConclude" title="Conclude the evening">Conclude</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modalResolve" role="dialog" aria-modal="true" aria-labelledby="resolveTitle">
+  <form class="modal" id="resolutionForm">
+    <h2 id="resolveTitle">Record decision</h2>
+    <div class="field">
+      <label for="resolveAnswer" id="resolveLabel"></label>
+      <textarea id="resolveAnswer" required rows="3"></textarea>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn" data-close="modalResolve">Cancel</button>
+      <button type="submit" class="btn btn-primary">Save</button>
+    </div>
+  </form>
+</div>
+
+<!-- Add Crux Modal -->
+<div class="modal-backdrop" id="modalCrux" role="dialog" aria-modal="true">
+  <div class="modal">
+    <h2>Add a question</h2>
+    <p class="modal-lead">Is this a choice someone needs to make, or a question a test could answer?</p>
+    <div class="field">
+      <span class="option-title">Question type</span>
+      <div class="text-choice" role="radiogroup" aria-label="Question type" data-for="cruxKind"><input type="hidden" id="cruxKind" value="value_fork"/><label class="choice"><input type="radio" name="cruxKind-pick" value="value_fork" checked/><span>Decision</span></label><label class="choice"><input type="radio" name="cruxKind-pick" value="empirical_probe"/><span>Test</span></label></div>
+    </div>
+    <div class="field">
+      <label for="cruxTitle">Question or claim</label>
+      <input id="cruxTitle" type="text" placeholder="e.g. Keep manual review gate vs automated daily circuit breaker?" />
+    </div>
+    <div class="field" hidden>
+      <label for="cruxProbe">Test or command (optional)</label>
+      <input id="cruxProbe" type="text" placeholder="e.g. npm test" />
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-close="modalCrux">Cancel</button>
+      <button class="btn btn-primary" id="btnSaveCrux">Save question</button>
+    </div>
+  </div>
+</div>
+
+<!-- Pin File/Note Modal -->
+<div class="modal-backdrop" id="modalPin" role="dialog" aria-modal="true">
+  <div class="modal">
+    <h2>Pin to Shared files &amp; notes</h2>
+    <p class="modal-lead">Share a workspace file or a short note with your guests.</p>
+    <div class="field">
+      <span class="option-title">Kind</span>
+      <div class="text-choice" role="radiogroup" aria-label="Context type" data-for="pinKind"><input type="hidden" id="pinKind" value="file"/><label class="choice"><input type="radio" name="pinKind-pick" value="file" checked/><span>File</span></label><label class="choice"><input type="radio" name="pinKind-pick" value="note"/><span>Note</span></label></div>
+    </div>
+    <div class="field">
+      <label for="pinTarget">File path (relative to workspace) or note text</label>
+      <input id="pinTarget" type="text" placeholder="e.g. src/store.mjs" />
+    </div>
+    <div class="field">
+      <label for="pinLines">Line range (optional, for files)</label>
+      <input id="pinLines" type="text" placeholder="e.g. 1-200" />
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-close="modalPin">Cancel</button>
+      <button class="btn btn-primary" id="btnSavePin">Pin context</button>
+    </div>
+  </div>
+</div>
+
+<!-- Setup MCP Modal -->
+<div class="modal-backdrop" id="modalSetup" aria-labelledby="connectionsTitle" role="dialog" aria-modal="true">
+  <div class="modal">
+    <h2 id="connectionsTitle">Connections</h2>
+    <div id="clientStatus"></div>
+    <button id="btnRefreshDoctor" class="note-action">Check quota</button>
+    <div id="quotaResult" role="status"></div>
+    <details class="disclosure" id="setupDetails">
+      <summary>Desktop MCP setup</summary>
+      <p class="modal-lead">Review local settings before applying. Symposion backs up existing files before editing them.</p>
+      <div id="setupPreview" role="status"></div>
+    </details>
+    <div class="modal-foot">
+      <button class="btn" data-close="modalSetup">Close</button>
+      <button class="btn btn-primary" id="btnApplySetup" disabled hidden>Apply MCP setup</button>
+    </div>
+  </div>
+</div>
+
+<script><!-- SCRIPT --></script>
+</body>
+</html>

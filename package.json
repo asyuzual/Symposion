@@ -1,0 +1,47 @@
+{
+  "name": "symposion",
+  "version": "0.3.2",
+  "description": "Local multi-agent code review for Codex, Claude Code and Google Antigravity. Collect independent reviews, challenge fixes and export decisions to Markdown.",
+  "type": "module",
+  "bin": {
+    "symposion": "./bin/symposion.mjs"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node bin/symposion.mjs open",
+    "test": "node --test test/*.test.mjs",
+    "doctor": "node bin/symposion.mjs doctor",
+    "demo": "node examples/demo.mjs",
+    "test:adapters": "node --test test/adapters.test.mjs"
+  },
+  "keywords": [
+    "code-review",
+    "multi-agent",
+    "claude-code",
+    "codex",
+    "google-antigravity",
+    "mcp",
+    "mcp-server",
+    "local-first",
+    "ai-agents",
+    "developer-tools",
+    "markdown"
+  ],
+  "license": "MIT",
+  "files": [
+    "bin/",
+    "src/",
+    "skill/",
+    "scripts/",
+    "examples/",
+    "test/",
+    "RELEASE.md",
+    "ADAPTERS.md",
+    "USAGE.md",
+    "ARCHITECTURE.md",
+    "AGENTS.md",
+    "LICENSE"
+  ]
+}

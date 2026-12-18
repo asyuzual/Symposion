@@ -1,0 +1,26 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { listAdapters } from "./adapters/registry.mjs";
+
+const asset = name => readFileSync(new URL(name, import.meta.url), "utf8").replace(/\r\n?/g, "\n");
+const template = asset("./salon.html");
+const STYLE = asset("./salon.css");
+const SCRIPT = asset("./salon.js");
+const HASH = createHash("sha256").update(SCRIPT).digest("base64");
+
+function escapeHtml(value) {
+  return String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}
+
+export function renderSalonHtml({ baseDir = "" } = {}) {
+  const ADAPTERS = listAdapters()
+    .filter(a => a.kind === "community" && a.enabled)
+    .map(({ id }) => {
+      const key = escapeHtml(id);
+      return '<label class="choice"><input type="radio" name="invRuntime-pick" data-community value="' +
+        key + '"/><span>' + key + ' (community)</span></label>';
+    }).join("");
+  const parts = { STYLE, SCRIPT, HASH, ADAPTERS, DIRECTORY: escapeHtml(baseDir) };
+  return template.replace(/<!-- (STYLE|SCRIPT|HASH|ADAPTERS|DIRECTORY) -->/g, (_, key) => parts[key]);
+}
