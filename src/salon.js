@@ -1,3 +1,6 @@
+const hosted = document.documentElement?.dataset?.hybrid === "1";
+const companionURL = hosted ? document.documentElement.dataset.companion : "";
+let companionToken = "";
 const community = Array.from(document.querySelectorAll("[data-community]"), input=>input.value);
 const state = {
   doctor: null,
@@ -9,7 +12,6 @@ const state = {
   activeIntent: "proposal",
   thinkingTimer: null,
   thinkingStartedAt: null,
-  thinkingLabel: "",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -23,70 +25,207 @@ function esc(str) {
 }
 
 function renderMarkdownSafe(md) {
-  const src = String(md || "");
-  const codeBlocks = [];
-  const withPlaceholders = src.replace(/```([a-z0-9_-]*)\n([\s\S]*?)```/gi, (_, lang, code) => {
-    const idx = codeBlocks.length;
-    codeBlocks.push("<pre><code>" + esc(code.trimEnd()) + "</code></pre>");
-    return "@@CODEBLOCK_" + idx + "@@";
-  });
-
-  const lines = withPlaceholders.split(/\r?\n/);
+  const lines = String(md ?? "").replace(/\r\n?/g, "\n").split("\n");
   const out = [];
-  let inUl = false;
-  let inOl = false;
+  let list = null;
+  const closeList = () => { if (list) { out.push("</" + list + ">"); list = null; } };
 
-  const closeLists = () => {
-    if (inUl) { out.push("</ul>"); inUl = false; }
-    if (inOl) { out.push("</ol>"); inOl = false; }
-  };
-
-  const inline = (t) => {
-    let s = esc(t);
-    s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
-    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-    s = s.replace(/\*([^*]+)\*/g, "<em>$1</em>");
-    return s;
-  };
-
-  for (const raw of lines) {
-    const trimmed = raw.trim();
-    const cbMatch = trimmed.match(/^@@CODEBLOCK_(\d+)@@$/);
-    if (cbMatch) {
-      closeLists();
-      out.push(codeBlocks[Number(cbMatch[1])]);
-      continue;
-    }
-    if (!trimmed) { closeLists(); continue; }
-    if (trimmed.startsWith("#### ")) { closeLists(); out.push("<h4>" + inline(trimmed.slice(5)) + "</h4>"); continue; }
-    if (trimmed.startsWith("### ")) { closeLists(); out.push("<h3>" + inline(trimmed.slice(4)) + "</h3>"); continue; }
-    if (trimmed.startsWith("## ")) { closeLists(); out.push("<h3>" + inline(trimmed.slice(3)) + "</h3>"); continue; }
-    if (trimmed.startsWith("# ")) { closeLists(); out.push("<h3>" + inline(trimmed.slice(2)) + "</h3>"); continue; }
-    if (trimmed.startsWith("> ")) { closeLists(); out.push("<blockquote>" + inline(trimmed.slice(2)) + "</blockquote>"); continue; }
-    if (/^[-*]\s+/.test(trimmed)) {
-      if (inOl) { out.push("</ol>"); inOl = false; }
-      if (!inUl) { out.push("<ul>"); inUl = true; }
-      out.push("<li>" + inline(trimmed.replace(/^[-*]\s+/, "")) + "</li>");
-      continue;
-    }
-    if (/^\d+\.\s+/.test(trimmed)) {
-      if (inUl) { out.push("</ul>"); inUl = false; }
-      if (!inOl) { out.push("<ol>"); inOl = true; }
-      out.push("<li>" + inline(trimmed.replace(/^\d+\.\s+/, "")) + "</li>");
-      continue;
-    }
-    closeLists();
-    out.push("<p>" + inline(trimmed) + "</p>");
+  function safeLink(label, url) {
+    try {
+      const parsed = new URL(url);
+      if (!["http:", "https:"].includes(parsed.protocol)) return esc(label);
+      return '<a href="' + esc(parsed.href) + '" target="_blank" rel="noopener noreferrer">' + esc(label) + '</a>';
+    } catch { return esc(label); }
   }
-  closeLists();
+
+  // Tokenize raw text, never run formatting replacements over generated HTML.
+  function inline(value, depth = 0) {
+    const text = String(value);
+    if (depth > 8) return esc(text);
+    const pattern = /\\(?<escaped>[\\`*_[\]{}()#+.!|>~-])|(?<ticks>`+)(?<code>[^\n]*?)\k<ticks>(?!`)|\[(?<label>[^\]\n]+)\]\((?<href>https?:\/\/[^\s)<>]+)\)|(?<url>https?:\/\/[^\s<>"`]+)|(?<bold>\*\*|__)(?<strong>[^\n]+?)\k<bold>|(?<strike>~~)(?<deleted>[^\n]+?)\k<strike>|\*(?<italic>[^*\n]+)\*|(?<![\w])_(?<italicAlt>[^_\n]+)_(?![\w])/gi;
+    let html = "", cursor = 0;
+    for (const m of text.matchAll(pattern)) {
+      html += esc(text.slice(cursor, m.index));
+      const g = m.groups;
+      if (g.escaped !== undefined) html += esc(g.escaped);
+      else if (g.code !== undefined) html += "<code>" + esc(g.code) + "</code>";
+      else if (g.label !== undefined) html += safeLink(g.label, g.href);
+      else if (g.url !== undefined) {
+        let url = g.url.replace(/[.,;:!?]+$/, "");
+        const openings = (url.match(/\(/g) || []).length;
+        let closings = (url.match(/\)/g) || []).length;
+        while (url.endsWith(")") && closings > openings) { url = url.slice(0, -1); closings--; }
+        html += safeLink(url, url) + esc(g.url.slice(url.length));
+      } else if (g.strong !== undefined) html += "<strong>" + inline(g.strong, depth + 1) + "</strong>";
+      else if (g.deleted !== undefined) html += "<del>" + inline(g.deleted, depth + 1) + "</del>";
+      else html += "<em>" + inline(g.italic ?? g.italicAlt, depth + 1) + "</em>";
+      cursor = m.index + m[0].length;
+    }
+    return html + esc(text.slice(cursor));
+  }
+
+  // Preserve escaped pipes and pipes inside inline code. Optional outer pipes.
+  function tableRow(raw) {
+    const text = raw.trim();
+    let cell = "", ticks = 0, separators = 0, ended = false;
+    const cells = [];
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (c === "\\" && text[i + 1] === "|") {
+        cell += ticks ? "|" : "\\|"; i++; ended = false; continue;
+      }
+      if (c === "\\" && text[i + 1] === "\\") {
+        cell += "\\\\"; i++; ended = false; continue;
+      }
+      if (c === "`") {
+        let j = i + 1;
+        while (text[j] === "`") j++;
+        const length = j - i;
+        ticks = !ticks ? length : ticks === length ? 0 : ticks;
+        cell += text.slice(i, j); i = j - 1; ended = false; continue;
+      }
+      if (c === "|" && !ticks) { cells.push(cell.trim()); cell = ""; separators++; ended = true; }
+      else { cell += c; ended = false; }
+    }
+    if (!separators) return null;
+    cells.push(cell.trim());
+    if (text.startsWith("|")) cells.shift();
+    if (ended) cells.pop();
+    return cells.length ? cells : null;
+  }
+
+  const nextNonempty = i => {
+    while (i < lines.length && !lines[i].trim()) i++;
+    return i;
+  };
+  function tableHead(i) {
+    const header = tableRow(lines[i]);
+    if (!header) return null;
+    const sep = nextNonempty(i + 1);
+    // Blank lines sometimes appear between rows in model-generated Markdown.
+    // Only accept that variant if the candidate is clearly a pipe table.
+    if (sep !== i + 1 && !lines[i].trim().startsWith("|")) return null;
+    const delimiter = sep < lines.length ? tableRow(lines[sep]) : null;
+    if (!delimiter || header.length !== delimiter.length || !delimiter.every(c => /^:?-{3,}:?$/.test(c))) return null;
+    const align = delimiter.map(c => c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : "left");
+    return {header, align, sep};
+  }
+  function renderTable(table) {
+    const {header, align, sep} = table;
+    const cell = (tag, value, col) => "<" + tag + (tag === "th" ? ' scope="col"' : "") +
+      ' class="md-align-' + align[col] + '">' + inline(value) + "</" + tag + ">";
+    const rows = ['<div class="md-table-scroll" tabindex="0" role="region" aria-label="Table"><table class="md-table"><thead><tr>' +
+      header.map((h, n) => cell("th", h, n)).join("") + "</tr></thead><tbody>"];
+    let i = sep + 1;
+    while (i < lines.length) {
+      const candidate = nextNonempty(i);
+      if (candidate >= lines.length) break;
+      const raw = lines[candidate].trim();
+      if (candidate !== i && !(raw.startsWith("|") && raw.endsWith("|"))) break;
+      const row = tableRow(raw);
+      if (!row || row.length > header.length || tableHead(candidate)) break;
+      if (/^(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s)/.test(raw)) break;
+      if (row.every(c => /^:?-{3,}:?$/.test(c))) break;
+      rows.push("<tr>" + header.map((_, n) => cell("td", row[n] ?? "", n)).join("") + "</tr>");
+      i = candidate + 1;
+    }
+    rows.push("</tbody></table></div>");
+    return { html: rows.join(""), next: i };
+  }
+
+  const fence = /^\s{0,3}(`{3,}|~{3,})([^\n]*)$/;
+  const heading = /^(#{1,6})\s+(.+)$/;
+  const bullet = /^[-*+]\s+(.+)$/;
+  const numbered = /^(\d+)[.)]\s+(.+)$/;
+  const rule = /^(?:[-*_]\s*){3,}$/;
+  const blockStart = i => {
+    const line = lines[i].trim();
+    return !line || fence.test(lines[i]) || heading.test(line) || /^>/.test(line) ||
+      bullet.test(line) || numbered.test(line) || rule.test(line) || !!tableHead(i);
+  };
+
+  for (let i = 0; i < lines.length;) {
+    const raw = lines[i], trimmed = raw.trim();
+    if (!trimmed) { closeList(); i++; continue; }
+    const opening = raw.match(fence);
+    if (opening) {
+      closeList();
+      const marker = opening[1][0], length = opening[1].length;
+      const code = [];
+      i++;
+      while (i < lines.length) {
+        const line = lines[i++], end = line.trim();
+        if (end.length >= length && [...end].every(c => c === marker)) break;
+        code.push(line);
+      }
+      out.push("<pre><code>" + esc(code.join("\n")) + "</code></pre>");
+      continue;
+    }
+    const table = tableHead(i);
+    if (table) {
+      closeList();
+      const rendered = renderTable(table);
+      out.push(rendered.html); i = rendered.next; continue;
+    }
+    const title = trimmed.match(heading);
+    if (title) {
+      closeList();
+      const tag = title[1].length > 3 ? "h4" : "h3";
+      out.push("<" + tag + ">" + inline(title[2].replace(/\s+#+$/, "")) + "</" + tag + ">");
+      i++; continue;
+    }
+    if (rule.test(trimmed)) { closeList(); out.push("<hr>"); i++; continue; }
+    if (trimmed.startsWith(">")) {
+      closeList();
+      const quote = [];
+      while (i < lines.length && lines[i].trim().startsWith(">")) quote.push(lines[i++].trim().replace(/^>\s?/, ""));
+      out.push("<blockquote>" + quote.map(inlineLine => inline(inlineLine)).join("<br>") + "</blockquote>");
+      continue;
+    }
+    const item = trimmed.match(bullet), ordered = trimmed.match(numbered);
+    if (item || ordered) {
+      const tag = item ? "ul" : "ol";
+      if (list !== tag) {
+        closeList(); list = tag;
+        const start = ordered ? Number(ordered[1]) : 1;
+        out.push("<" + tag + (tag === "ol" && Number.isSafeInteger(start) && start !== 1 ? ' start="' + start + '"' : "") + ">");
+      }
+      out.push("<li>" + inline(item ? item[1] : ordered[2]) + "</li>");
+      i++; continue;
+    }
+    closeList();
+    const paragraph = [];
+    do {
+      const line = lines[i++];
+      const hard = / {2}$|\\$/.test(line);
+      paragraph.push(inline(line.trim().replace(/\\$/, hard ? "" : "\\")) + (hard ? "<br>" : " "));
+    } while (i < lines.length && !blockStart(i));
+    out.push("<p>" + paragraph.join("").trim() + "</p>");
+  }
+  closeList();
   return out.join("");
 }
 
-async function api(path, opts = {}) {
-  const res = await fetch(path, {
-    headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+async function apiResponse(path, opts = {}) {
+  if (hosted && !companionToken && !["/api/hybrid/health", "/api/hybrid/pair"].includes(path)) {
+    throw new Error("Pair your local Companion first.");
+  }
+  const res = await fetch(companionURL + path, {
     ...opts,
+    ...(hosted ? { mode:"cors", credentials:"omit", redirect:"error", cache:"no-store", referrerPolicy:"no-referrer", targetAddressSpace:"loopback" } : {}),
+    headers: { "Content-Type": "application/json", ...(opts.headers || {}),
+      ...(hosted && companionToken ? { Authorization:"Bearer " + companionToken } : {}) },
   });
+  if (hosted && res.status === 401 && companionToken) {
+    companionToken = "";
+    globalThis.location.reload();
+    throw new Error("Pairing expired or revoked.");
+  }
+  return res;
+}
+
+async function api(path, opts = {}) {
+  const res = await apiResponse(path, opts);
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || "Request failed");
   return data;
@@ -105,19 +244,31 @@ function onWrite(control, action, type="click") {
   });
 }
 
-function startThinking(label) {
+function thinkingMarkup(guests, secs) {
+  const names = guests.map(value => {
+    const handle = String(value).replace(/^@/, "");
+    const labels = new Map([["codex", "Codex"], ["claude", "Claude"], ["antigravity", "Antigravity"]]);
+    const display = labels.get(handle.toLowerCase()) || handle;
+    return '<span class="thinking-guest">@' + esc(display) + '</span>';
+  });
+  const plural = names.length > 1;
+  const phrase = secs >= 8
+    ? (plural ? "are gathering their thoughts." : "is gathering their thoughts.")
+    : (plural ? "have the floor." : "has the floor.");
+  const people = names.length > 2
+    ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1]
+    : names.join(" and ");
+  return '<div class="thinking-bar"><span class="pulse-dot" aria-hidden="true"></span>' +
+    '<span class="thinking-copy">' + people + ' <span class="thinking-phrase">' + phrase +
+    '</span></span><span class="thinking-time">' + secs + 's</span></div>';
+}
+
+function startThinking(guests) {
   stopThinking();
   state.thinkingStartedAt = Date.now();
-  state.thinkingLabel = label;
   const render = () => {
     const secs = Math.floor((Date.now() - state.thinkingStartedAt) / 1000);
-    const doorway = secs >= 8
-      ? '<span class="doorway-whisper">Still thinking in the doorway.</span>'
-      : '<span>' + esc(state.thinkingLabel) + '</span>';
-    $("thinkingArea").innerHTML =
-      '<div class="thinking-bar"><span class="pulse-dot"></span><div>' +
-      doorway +
-      ' <span style="font-family:var(--mono);font-size:var(--ui);color:var(--ink-3);margin-left:6px;">' + secs + 's</span></div></div>';
+    $("thinkingArea").innerHTML = thinkingMarkup(guests, secs);
   };
   render();
   state.thinkingTimer = setInterval(render, 1000);
@@ -152,17 +303,32 @@ async function loadDoctor(withQuota = false) {
 
 $("btnRefreshDoctor").addEventListener("click", () => loadDoctor(true));
 function renderCost(){
+  const eligible = state.selectedGuests.has("antigravity") && $("optBlindStart").checked;
+  $("startCreditsRow").hidden = !eligible;
+  if (!eligible) $("startCredits").checked = false;
+  const claudeEligible = state.selectedGuests.has("claude") && $("optBlindStart").checked;
+  $("startClaudeWebRow").hidden = !claudeEligible;
+  if (!claudeEligible) $("startClaudeWeb").checked = false;
   const count = state.selectedGuests.size;
   $("seatCost").textContent = count && $("optBlindStart").checked
     ? count + " CLI guest" + (count === 1 ? "" : "s") + " will run using client quota."
     : "No calls on start. You can invite guests later.";
   if (count && !$("optBlindStart").checked) $("seatCost").textContent = "No calls. Enable independent reviews in Files and options to run these guests.";
   if (state.selectedGuests.has("antigravity") && $("optBlindStart").checked) {
-    $("seatCost").textContent += " Antigravity uses Google quota, including for Claude.";
+    $("seatCost").textContent += " Antigravity uses Google quota, including for Claude." + ($("startCredits").checked ? " G1 credits allowed." : " G1 credits off.");
   }
+  if (claudeEligible && $("startClaudeWeb").checked) $("seatCost").textContent += " Claude web research allowed.";
   $("seatCost").hidden = count === 0;
 }
 $("optBlindStart").addEventListener("change", renderCost);
+$("startCredits").addEventListener("change", renderCost);
+$("startClaudeWeb").addEventListener("change", renderCost);
+function confirmClaudeWeb(allowed) {
+  return !allowed || confirm("Allow Claude Code to use WebSearch and WebFetch for this request? Search queries and URLs may be sent to external services. Do not include private information.");
+}
+function confirmCredits(allowed) {
+  return !allowed || confirm("Allow Antigravity to consume G1 credits for this request? Credits may be deducted from your Google balance.");
+}
 function renderGuestPicker() {
   const r = state.doctor?.runtimes;
   if (!r) return;
@@ -346,6 +512,8 @@ async function openBanquet(roomId, {background=false}={}) {
       "cruxTitle","cruxProbe","concludeSummary","concludePrecedent","concludeReopen"]) {
       $(field).value = "";
     }
+    $("invModelSelect").value = "";
+    $("invModel").hidden = true;
     state.activeRoomData = null;
     $("viewBanquet").style.display = "none";
     selectPane("discourse");
@@ -387,7 +555,7 @@ function renderBanquet(data) {
     (usage?.unmeteredPeerPosts || 0) + " unmetered peer posts · " + (usage?.unpublishedCount || 0) +
     " pending or unpublished · " + (usage?.savedBytes || 0) + " prompt bytes saved";
   $("folioGoal").textContent = room.goal;
-  $("btnExportMd").href = "/api/rooms/" + encodeURIComponent(room.id) + "/export";
+  $("btnExportMd").href = hosted ? "#" : "/api/rooms/" + encodeURIComponent(room.id) + "/export";
 
   // Banners
   const paused = Object.values(room.participants || {}).filter((p) => p.quotaState?.status === "paused_quota");
@@ -675,6 +843,12 @@ $("btnTakeSeat").addEventListener("click", async () => {
   $("welcomeStatus").textContent = "";
   const pinFile = $("newPinFile").value.trim();
   const requestedGuests = $("optBlindStart").checked ? [...state.selectedGuests] : [];
+  const allowG1Credits = requestedGuests.includes("antigravity") && $("startCredits").checked === true;
+  const allowClaudeWeb = requestedGuests.includes("claude") && $("startClaudeWeb").checked === true;
+  if (!confirmCredits(allowG1Credits) || !confirmClaudeWeb(allowClaudeWeb)) return;
+  $("startCredits").checked = false;
+  $("startClaudeWeb").checked = false;
+  renderCost();
   $("btnTakeSeat").disabled = true;
   try {
     const { room } = await api("/api/rooms", {
@@ -700,11 +874,11 @@ $("btnTakeSeat").addEventListener("click", async () => {
     const guests = requestedGuests;
     if (guests.length > 0) {
       if (state.activeRoomId !== room.id) return;
-      startThinking("Gathering independent Blind Round 1 views from " + guests.join(", ") + "…");
+      startThinking(guests);
       try {
         await inviteBlind("/api/rooms/" + encodeURIComponent(room.id) + "/blind", {
           method: "POST",
-          body: JSON.stringify({ guests, effort: "low" }),
+          body: JSON.stringify({ guests, effort: "low", allowG1Credits, allowClaudeWeb }),
         });
       } finally {
         stopThinking();
@@ -746,8 +920,54 @@ $("btnPostHuman").addEventListener("click", async () => {
 });
 
 // Invite Guest Modal
+let modelRequest = 0;
+let modelRuntime = null;
+function renderModelChoices(models) {
+  const field = $("invModel");
+  const picker = $("invModelSelect");
+  const previous = field.value;
+  const custom = picker.value === "__custom";
+  picker.innerHTML = '<option value="">Client default</option>' + models.map(m =>
+    '<option value="' + esc(m.id) + '">' + esc(m.label) + '</option>').join("") +
+    '<option value="__custom">Enter model ID…</option>';
+  const known = models.some(m => m.id === previous);
+  picker.value = custom || (previous && !known) ? "__custom" : known ? previous : "";
+  field.hidden = picker.value !== "__custom";
+}
+async function loadModelChoices(refresh = false) {
+  const runtime = $("invRuntime").value;
+  const token = ++modelRequest;
+  if (modelRuntime !== runtime) {
+    modelRuntime = runtime;
+    renderModelChoices([]);
+  }
+  $("invModelStatus").textContent = "Checking client models…";
+  $("invModelRefresh").disabled = true;
+  try {
+    const data = await api("/api/models", { method: "POST", body: JSON.stringify({runtime, refresh}) });
+    if (token !== modelRequest || runtime !== $("invRuntime").value) return;
+    renderModelChoices(Array.isArray(data.models) ? data.models : []);
+    $("invModelStatus").textContent = data.note || "Use client default or enter an ID.";
+  } catch {
+    if (token !== modelRequest) return;
+    $("invModelStatus").textContent = "Could not read the client catalog. Enter a model ID.";
+  } finally {
+    if (token === modelRequest) $("invModelRefresh").disabled = false;
+  }
+}
+$("invModelSelect").addEventListener("change", () => {
+  const value = $("invModelSelect").value;
+  $("invModel").hidden = value !== "__custom";
+  $("invModel").value = value === "__custom" ? "" : value;
+  if (value === "__custom") $("invModel").focus();
+});
+$("invModelRefresh").addEventListener("click", () => loadModelChoices(true));
 function showRoute() {
   const rt = $("invRuntime").value;
+  $("invCreditsRow").hidden = rt !== "antigravity";
+  if (rt !== "antigravity") $("invCredits").checked = false;
+  $("invClaudeWebRow").hidden = rt !== "claude";
+  if (rt !== "claude") $("invClaudeWeb").checked = false;
   $("invRoute").textContent = community.includes(rt)
     ? (rt === "echo" ? "Local demo with scripted replies." : "Community CLI. Check your client login and billing before inviting.")
     : rt === "antigravity"
@@ -757,7 +977,9 @@ function showRoute() {
 }
 $("invRuntime").addEventListener("change", () => {
   $("invHandle").value = $("invModel").value = "";
+  $("invModelSelect").value = "";
   showRoute();
+  loadModelChoices();
 });
 $("btnInviteModal").addEventListener("click", () => {
   if (!state.activeRoomId) return;
@@ -766,8 +988,11 @@ $("btnInviteModal").addEventListener("click", () => {
     '1) symposion_join(room_id="' + state.activeRoomId + '", handle="claude", vendor="anthropic", runtime="claude", surface="claude-desktop-mcp")\n' +
     '2) For blind Round 1, inspect pinned files with symposion_read_pin BEFORE calling symposion_read.\n' +
     '3) Post with symposion_post(room_id="' + state.activeRoomId + '", from="claude", intent="proposal", blind_round=true, ...)';
+  $("invCredits").checked = false;
+  $("invClaudeWeb").checked = false;
   showRoute();
   openModal("modalInvite");
+  loadModelChoices();
   const body=$("invExtra").closest?.(".invite-body");
   if(body)body.scrollTop=0;
 });
@@ -778,18 +1003,24 @@ $("btnConfirmInvite").addEventListener("click", async () => {
   const handle = $("invHandle").value.trim() || null;
   const model = $("invModel").value.trim() || null;
   const instruction = $("invInstruction").value.trim() || null;
+  if (runtime === "claude" && /fable/i.test(model || "") && !confirm("Claude Fable may consume Anthropic usage credits in non-interactive mode. Continue?")) return;
   const blindRound = $("invBlind").checked;
   const noPrecedents = $("invNoPrec").checked;
   const remembered = state.activeRoomData?.room?.participants?.[(handle || runtime).replace(/^@/, "").toLowerCase()]?.model;
   const cross = runtime === "antigravity" && /claude|anthropic|sonnet|haiku|opus/i.test([handle, model, blindRound ? "" : remembered].join(" "));
   if (cross && !confirm("Run Claude through Google Antigravity? This uses Google quota. Cancel to choose Claude Code instead.")) return;
+  const allowG1Credits = runtime === "antigravity" && $("invCredits").checked === true;
+  const allowClaudeWeb = runtime === "claude" && $("invClaudeWeb").checked === true;
+  if (!confirmCredits(allowG1Credits) || !confirmClaudeWeb(allowClaudeWeb)) return;
+  $("invCredits").checked = false;
+  $("invClaudeWeb").checked = false;
   const compact = $("invCompact").checked;
   closeModal("modalInvite");
-  startThinking("Inviting @" + (handle || runtime) + " to speak…");
+  startThinking([handle || runtime]);
   try {
     const result = await api("/api/rooms/" + encodeURIComponent(state.activeRoomId) + "/summon", {
       method: "POST",
-      body: JSON.stringify({ runtime, handle, model, instruction, blindRound, noPrecedents, compact, allowClaudeViaGoogle: cross, effort: "low" }),
+      body: JSON.stringify({ runtime, handle, model, instruction, blindRound, noPrecedents, compact, allowClaudeViaGoogle: cross, allowG1Credits, allowClaudeWeb, effort: model ? null : "low" }),
     });
     if (result.mode === "paused_quota") alert("Quota paused. No other client was used.");
     else if ($("invInstruction").value.trim() === instruction) $("invInstruction").value = "";
@@ -818,26 +1049,40 @@ $("btnRunBlind").addEventListener("click", () => {
     esc(key) + '" /><span>' + esc(label) + '</span></label>').join("") || "No ready CLIs. Use Invite a guest to join through MCP.";
   $("btnConfirmBlind").disabled = true;
   $("btnConfirmBlind").textContent = "Choose guests";
+  $("blindCreditsRow").hidden = true;
+  $("blindCredits").checked = false;
+  $("blindClaudeWebRow").hidden = true;
+  $("blindClaudeWeb").checked = false;
   openModal("modalBlind");
 });
 function chosenClients() {
   return [...$("blindChoices").querySelectorAll("input:checked")].map(el => el.value);
 }
 $("blindChoices").addEventListener("change", () => {
-  const count = chosenClients().length;
+  const chosen = chosenClients();
+  const count = chosen.length;
+  $("blindCreditsRow").hidden = !chosen.includes("antigravity");
+  if (!chosen.includes("antigravity")) $("blindCredits").checked = false;
+  $("blindClaudeWebRow").hidden = !chosen.includes("claude");
+  if (!chosen.includes("claude")) $("blindClaudeWeb").checked = false;
   $("btnConfirmBlind").disabled = count === 0;
   $("btnConfirmBlind").textContent = count ? "Invite " + count + (count === 1 ? " guest" : " guests") : "Choose guests";
 });
 $("btnConfirmBlind").addEventListener("click", async () => {
   const guests = chosenClients();
   if (!state.activeRoomId || !guests.length || $("btnConfirmBlind").disabled) return;
+  const allowG1Credits = guests.includes("antigravity") && $("blindCredits").checked === true;
+  const allowClaudeWeb = guests.includes("claude") && $("blindClaudeWeb").checked === true;
+  if (!confirmCredits(allowG1Credits) || !confirmClaudeWeb(allowClaudeWeb)) return;
+  $("blindCredits").checked = false;
+  $("blindClaudeWeb").checked = false;
   $("btnConfirmBlind").disabled = true;
   closeModal("modalBlind");
-  startThinking("Gathering independent Blind Round views from " + guests.join(", ") + "…");
+  startThinking(guests);
   try {
     await inviteBlind("/api/rooms/" + encodeURIComponent(state.activeRoomId) + "/blind", {
       method: "POST",
-      body: JSON.stringify({ guests, effort: "low" }),
+      body: JSON.stringify({ guests, effort: "low", allowG1Credits, allowClaudeWeb }),
     });
   } catch (err) {
     alert(err.message);
@@ -1166,6 +1411,12 @@ function scheduleRefresh(active){
     } catch(err){console.warn("Could not refresh discussions",err.message);}
   },80);
 }
+function loadSalon() {
+  return Promise.all([loadDoctor(false),loadRoomsAndPrecedents()]).catch(error=>{
+    $("welcomeStatus").textContent=error.message;
+  });
+}
+if (!hosted) {
 const es=new EventSource("/api/events");
 es.addEventListener("hello",()=>scheduleRefresh(true));
 es.addEventListener("rooms_updated",event=>{
@@ -1177,6 +1428,77 @@ es.addEventListener("precedents_updated",()=>scheduleRefresh(true));
 es.addEventListener("room_updated",event=>{
   scheduleRefresh(JSON.parse(event.data).roomId===state.activeRoomId);
 });
-Promise.all([loadDoctor(false),loadRoomsAndPrecedents()]).catch(error=>{
-  $("welcomeStatus").textContent=error.message;
-});
+loadSalon();
+}
+
+else {
+  $("hybridGate").hidden=false;
+  // EventSource cannot attach a bearer header; keep all hosted traffic authenticated.
+  let activePoll = false;
+  async function pollCompanion() {
+    if (!companionToken || activePoll) return;
+    activePoll = true;
+    try {
+      const room = state.activeRoomId;
+      const previous = state.activeRoomData?.room;
+      await loadRoomsAndPrecedents();
+      const current = state.rooms.find(r => r.id === room);
+      if (room && room === state.activeRoomId && current &&
+          (current.seq !== previous?.seq || current.updatedAt !== previous?.updatedAt || current.status !== previous?.status))
+        await openBanquet(room,{background:true});
+      if (!$("historyView").hidden) searchMessages($("historyFilter"),renderHistory);
+      if (palette.open) { filterChoices(); searchMessages(query,filterChoices); }
+      $("hybridDisconnect").textContent = "Disconnect";
+    } catch { $("hybridDisconnect").textContent = "Offline · Disconnect"; }
+    finally { activePoll = false; }
+  }
+  $("hybridConnect").addEventListener("click", async () => {
+    const button = $("hybridConnect"), status = $("hybridStatus");
+    button.disabled = true;
+    try {
+      const health = await api("/api/hybrid/health");
+      const protocol = Number(document.documentElement.dataset.protocol);
+      if (health.protocol !== protocol) throw new Error("Companion " + health.version + " is incompatible. Update both Salon and Companion.");
+      const data = await api("/api/hybrid/pair",{method:"POST",body:JSON.stringify({code:$("hybridCode").value.trim(),protocol})});
+      if (data.protocol !== protocol || !/^[a-f0-9]{64}$/.test(data.token)) throw new Error("Unexpected pairing response");
+      companionToken = data.token;
+      $("hybridCode").value = "";
+      const adapters = await api("/api/hybrid/adapters");
+      const group = document.querySelector('[data-for="invRuntime"]');
+      for (const id of adapters.ids) {
+        if (!/^[a-z0-9_-]{1,64}$/.test(id) || community.includes(id)) continue;
+        const label = document.createElement("label"), input = document.createElement("input"), span = document.createElement("span");
+        label.className="choice";input.type="radio";input.name="invRuntime-pick";input.value=id;input.dataset.community="";
+        span.textContent=id+" (community)";label.append(input,span);group.append(label);community.push(id);
+      }
+      document.documentElement.dataset.paired="1";
+      $("hybridGate").hidden=true;
+      $("hybridDisconnect").hidden=false;
+      await loadSalon();
+      setInterval(pollCompanion,2500);
+    } catch (error) {
+      if (companionToken) { try { await api("/api/hybrid/disconnect",{method:"POST",body:"{}"}); } catch {} companionToken=""; }
+      status.textContent = error instanceof TypeError
+        ? "Cannot reach Companion. Start it, allow local-network access in your browser, or use the local Salon."
+        : error.message;
+    } finally {button.disabled=false;}
+  });
+  $("hybridCode").addEventListener("keydown", e=>{if(e.key==="Enter") $("hybridConnect").click();});
+  $("hybridDisconnect").addEventListener("click",async()=>{
+    try { await api("/api/hybrid/disconnect",{method:"POST",body:"{}"}); }
+    catch { /* Browser still forgets the token; local /pair can revoke it. */ }
+    finally { companionToken=""; globalThis.location.reload(); }
+  });
+  $("btnExportMd").addEventListener("click",async event=>{
+    event.preventDefault();
+    const room = state.activeRoomId;
+    if (!room) return;
+    try {
+      const res=await apiResponse("/api/rooms/"+encodeURIComponent(room)+"/export");
+      if(!res.ok) throw new Error("Export failed");
+      const url=URL.createObjectURL(await res.blob());
+      const link=document.createElement("a");link.href=url;link.download=room+"-BANQUET.md";link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    } catch(error){alert(error.message);}
+  });
+}

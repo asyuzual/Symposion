@@ -111,8 +111,8 @@ export function parseAgyStreamJson(stdout) {
  * https://antigravity.google/terms (Section 6):
  *   - Unmodified `agy -p` headless execution (including as a tool/subagent from
  *     another harness) and `--conversation <id>` resumption are explicitly permitted.
- *   - Pure-subscription safety: strips paid API key vars and enforces
- *     `--settings '{"useG1Credits":false}'` per call (never written to disk).
+ *   - Pure-subscription safety: strips paid API key vars and requests
+ *     `useG1Credits=false` unless explicitly opted in for this call (never written to disk).
  *   - Uses `--disable-slash-commands --sandbox` in read mode (avoids `--mode plan`
  *     which triggers an `implementation_plan.md` artifact instead of direct replies).
  */
@@ -129,9 +129,10 @@ export async function runAntigravityTurn({
   timeoutMs = 180_000,
   pureSubscription = true,
   viaConversationService = false,
+  allowG1Credits = false,
   handle = "antigravity",
 }) {
-  if (viaConversationService && pureSubscription) throw new Error("ConversationService lacks a CLI credit guard.");
+  if (viaConversationService && (pureSubscription || allowG1Credits === true)) throw new Error("ConversationService lacks a CLI credit guard.");
   if (viaConversationService) {
     return await launchViaConversationService({ room, store, prompt, model, handle });
   }
@@ -170,7 +171,7 @@ export async function runAntigravityTurn({
     args.push("--effort", effort);
   }
   if (schemaFile) args.push("--json-schema", schemaFile);
-  args.push("--settings", JSON.stringify({ useG1Credits: false }));
+  args.push("--settings", JSON.stringify({ useG1Credits: allowG1Credits === true }));
   const timeoutSec = Math.max(10, Math.ceil(timeoutMs / 1000));
   args.push("--print-timeout", `${timeoutSec}s`);
 
@@ -211,7 +212,7 @@ export async function runAntigravityTurn({
   return {
     vendor: "google",
     surface: `agy-cli (${agy.cli.source})`,
-    subscriptionMode: pureSubscription ? "antigravity-cli (no-overage requested)" : "official-antigravity-login",
+    subscriptionMode: allowG1Credits === true ? "antigravity-cli (G1 credits allowed)" : pureSubscription ? "antigravity-cli (no-overage requested)" : "official-antigravity-login",
     binarySource: agy.cli.source,
     sessionId: parsed.conversationId || sessionId,
     model: parsed.model || model || "antigravity-default",

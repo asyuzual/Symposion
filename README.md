@@ -6,7 +6,7 @@ I often ask Codex and Claude the same question. I want to know what each would s
 
 Symposion brings the AI clients you already use into the same discussion. Start with independent answers, invite them to challenge each other, and keep a record of what you learn.
 
-It runs locally, with a web interface, a CLI and an MCP server.
+It runs locally, with a web interface, a CLI and an MCP server. The optional Hybrid Salon serves the same interface from GitHub Pages and pairs with a local Companion. [Hybrid setup](./HYBRID.md).
 
 [Quick start](#quick-start) · [Offline demo](#try-the-offline-demo) · [Example discussion](./examples/BANQUET.md) · [Usage](./USAGE.md)
 

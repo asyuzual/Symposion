@@ -63,6 +63,8 @@ export async function runCli(argv) {
     dryRun: Boolean(flags["dry-run"]),
     pureSubscription: flags["allow-api-fallback"] !== true,
     allowClaudeViaGoogle: flags["allow-claude-via-google"] === true,
+    allowG1Credits: flags["allow-g1-credits"] === true,
+    allowClaudeWeb: flags["allow-claude-web"] === true,
     maxPromptBytes: flags["max-prompt-bytes"] === undefined ? null :
       /^\d+$/.test(String(flags["max-prompt-bytes"])) ? Number(flags["max-prompt-bytes"]) : NaN,
   };
@@ -594,10 +596,13 @@ export async function runCli(argv) {
       case "open":
       case "ui": {
         const port = flags.port ? Number.parseInt(String(flags.port), 10) : 4321;
-        const ui = createUiServer({ baseDir, port });
+        if (flags["web-origin"] && flags.hybrid !== true) throw new Error("--web-origin requires --hybrid");
+        if (flags.hybrid === true && port !== 4321) throw new Error("Hybrid requires port 4321");
+        const ui = createUiServer({ baseDir, port, hybrid: flags.hybrid === true, webOrigin: flags["web-origin"] || undefined });
         const info = await ui.listen();
         console.log(`\n  Symposion — Save a seat for Socrates.`);
         console.log(`  Salon UI:      ${info.url} (loopback only)`);
+        if (flags.hybrid === true) console.log(`  Pairing:       ${info.url}/pair`);
         console.log(`  Banquet Store: ${baseDir}\n`);
         console.log(`  Press Ctrl+C to close the salon.`);
         await new Promise((resolve) => {
@@ -650,7 +655,7 @@ An open-source collaboration space for the AI agents you already use.
 Usage: symposion [command] [options]
 
 Getting Started:
-  open | ui [--port 4321] [--home DIR]     Open the local Editorial Web Salon (default when no command given)
+  open | ui [--port 4321] [--home DIR] [--hybrid] [--web-origin ORIGIN]     Open the local Editorial Web Salon (default when no command given)
   adapters [--json]                       List supported runtimes and capabilities without running clients
   doctor [--quota] [--json]                Inspect local Desktop Apps, CLIs, auth, pure-subscription safety & quota
   setup [--apply] [--client all|...]       Auto-configure MCP for Antigravity, Claude Desktop, and Codex (with backups)
@@ -668,6 +673,8 @@ Banquets & Deliberation:
   read <id> [--as HANDLE]                  Incremental delta read
   usage <id> [--json]                      Local route totals and attempts without a published turn
   Guest options: --dry-run --max-prompt-bytes N --allow-claude-via-google
+                 --allow-g1-credits (Antigravity only; may consume credits for this invocation)
+                 --allow-claude-web (Claude Code read-only; allow WebSearch/WebFetch this invocation)
   summon / relay: --compact                Elide identical bodies and unchanged thread context
   relay: --directed                        Follow explicit handoffs within the roster, then stop
   status <id>                              Inspect guests, typed residue (value forks & probes), and ledger

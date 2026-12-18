@@ -1,14 +1,26 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-hybrid="<!-- MODE -->" data-protocol="<!-- PROTOCOL -->" data-companion="<!-- COMPANION -->">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'sha256-<!-- HASH -->'; connect-src 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'sha256-<!-- HASH -->'; connect-src 'self'<!-- CONNECT -->; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <title>Symposion — Save a seat for Socrates.</title>
 <link rel="icon" href="data:,">
 <style><!-- STYLE --></style>
 </head>
 <body>
+<section id="hybridGate" hidden aria-labelledby="hybridTitle">
+  <h1 id="hybridTitle">Save a seat for Socrates.</h1>
+  <p>Connect to your local Companion. Discussions, files and client credentials stay on this computer unless you choose to send them to a guest.</p>
+  <ol><li>From your Symposion folder, run <code>npm run companion</code>.</li>
+  <li><a href="<!-- COMPANION -->/pair" target="_blank" rel="noopener noreferrer">Open local pairing</a> and copy the one-time code.</li></ol>
+  <label for="hybridCode">Pairing code</label>
+  <input id="hybridCode" type="password" autocomplete="off" spellcheck="false" maxlength="24" placeholder="24-character code">
+  <button id="hybridConnect" type="button">Connect</button>
+  <p id="hybridStatus" role="status" aria-live="polite"></p>
+  <p><a href="<!-- COMPANION -->/">Open local Salon instead</a> · <a href="https://github.com/asyuzual/Symposion/blob/main/HYBRID.md" target="_blank" rel="noopener noreferrer">Installation help</a></p>
+</section>
 <header class="nav">
   <a class="brand-wordmark" id="brandHome" aria-label="Symposion home" href="#new">
     <svg class="glass" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.45" aria-hidden="true">
@@ -22,6 +34,7 @@
         <g class="cup-detail"><path d="M18 24v6m-7 1q7-2 14 0"/><ellipse class="ring" style="--r:4" cx="18" cy="10.0" rx="15" ry="3.5"/><ellipse class="ring" style="--r:3" cx="18" cy="13.05" rx="14" ry="3.5"/><ellipse class="ring" style="--r:2" cx="18" cy="16.1" rx="12" ry="3.5"/><ellipse class="ring" style="--r:1" cx="18" cy="19.15" rx="9" ry="3.5"/><ellipse class="ring" style="--r:0" cx="18" cy="22.2" rx="5" ry="3.5"/></g><circle class="ember" stroke="none" cx="18" cy="6" r="2.7"/></svg><span class="word">Symposion</span><span class="welcome-line" aria-hidden="true">Save a seat for Socrates.</span>
   </a>
   <nav class="nav-actions">
+    <button id="hybridDisconnect" hidden title="Disconnect this browser">Disconnect</button>
     <button id="trigger" aria-label="Search discussions and commands" title="Search and commands" aria-haspopup="dialog"><svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M16.75 10.25a6.75 6.75 0 1 1-13.5 0 6.75 6.75 0 1 1 13.5 0ZM15.35 15.35l5.2 5.2"/></svg><kbd id="keyHint" hidden>⌘K</kbd></button>
     <button id="btnMobileNew" hidden>New discussion</button>
     <button id="tone" title="Switch theme" aria-label="Switch theme"><svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M12 3.6a8.4 8.4 0 0 1 0 16.8Z" fill="currentColor"/></svg></button>
@@ -74,6 +87,8 @@
           <div class="setting"><label class="setting-title" for="newPinFile">Attach</label>
             <input type="text" id="newPinFile" spellcheck="false" placeholder="Add a file path…" autocomplete="off" />
           </div>
+          <div class="setting" id="startCreditsRow" hidden><label class="check-inline"><input type="checkbox" id="startCredits"/><span>Allow Antigravity to use G1 credits</span></label></div>
+          <div class="setting" id="startClaudeWebRow" hidden><label class="check-inline"><input type="checkbox" id="startClaudeWeb"/><span>Allow Claude web research</span></label></div>
           <div class="settings-end">
             <label class="check-inline" title="Ask each guest before showing them other replies"><input type="checkbox" id="optBlindStart" checked/><span>Start independently</span></label>
             <button id="btnOpenSetup" title="<!-- DIRECTORY -->">Connections <svg width="14" height="14" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6m-10 0h10v10"/></svg></button>
@@ -186,6 +201,8 @@
     <h2 id="blindTitle">Independent reviews</h2>
     <p class="modal-lead">Each selected client starts a fresh session using its own quota. The prompt includes the goal and pins, with no previous discussion.</p>
     <div id="blindChoices"></div>
+    <label class="check-inline" id="blindCreditsRow" hidden><input type="checkbox" id="blindCredits"/><span>Allow Antigravity to use G1 credits</span></label>
+    <label class="check-inline" id="blindClaudeWebRow" hidden><input type="checkbox" id="blindClaudeWeb"/><span>Allow Claude web research</span></label>
     <div class="modal-foot">
       <button class="btn" data-close="modalBlind">Cancel</button>
       <button class="btn btn-primary" id="btnConfirmBlind" disabled>Choose guests</button>
@@ -203,6 +220,8 @@
     </div>
     <div class="field">
       <p id="invRoute" aria-live="polite" style="font-size:var(--ui);color:var(--terracotta);margin:0 0 10px"></p>
+      <label class="check-inline" id="invCreditsRow" hidden><input type="checkbox" id="invCredits"/><span>Allow Antigravity to use G1 credits</span></label>
+      <label class="check-inline" id="invClaudeWebRow" hidden><input type="checkbox" id="invClaudeWeb"/><span>Allow Claude web research</span></label>
       <textarea id="invInstruction" aria-label="Question for guest" rows="2" placeholder="What would you like to ask?"></textarea>
     </div>
     <details class="disclosure" id="invExtra"><summary>More options</summary>
@@ -212,8 +231,11 @@
         <input id="invHandle" type="text" placeholder="Optional" />
       </div>
       <div class="field">
-        <label for="invModel">Model</label>
-        <input id="invModel" type="text" placeholder="Default" />
+        <label for="invModelSelect">Model</label>
+        <select id="invModelSelect" aria-describedby="invModelStatus"><option value="">Client default</option><option value="__custom">Enter model ID…</option></select>
+        <input id="invModel" type="text" aria-label="Custom model ID" placeholder="Model ID" hidden />
+        <p id="invModelStatus" class="hint" role="status"></p>
+        <button class="btn" id="invModelRefresh" type="button">Refresh models</button>
       </div>
     </div>
     <div class="inv-prefs">

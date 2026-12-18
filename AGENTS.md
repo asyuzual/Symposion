@@ -50,7 +50,8 @@ See [ADAPTERS.md](./ADAPTERS.md). Native and community clients share the contrac
 
 1. **Pure-Subscription & Compliance First:**
    - Never read, copy, or proxy vendor OAuth files (`~/.codex/auth.json`, Keychain, browser cookies).
-   - Keep `PAID_API_KEY_VARS` stripped by default on all summoned CLIs and preserve `--settings '{"useG1Credits":false}'` on `agy -p`.
+   - Keep `PAID_API_KEY_VARS` stripped by default on all summoned CLIs and preserve `--settings '{"useG1Credits":false}'` on `agy -p` unless the human explicitly opts in via the Salon or CLI for that invocation. Default off; never persist consent or expose credit opt-in through MCP. Keep the API-key guard independent.
+   - Claude web research is read-only and per invocation, explicitly authorized by the human in Salon or CLI. Keep dontAsk, grant only WebSearch/WebFetch in addition to the existing read tools, deny Bash/editing tools for that research invocation, and do not bypass managed deny rules or expose opt-in through MCP.
    - Never invoke undocumented internal Language Server RPCs.
 2. **Concurrency & Crash Recovery (`src/store.mjs`):**
    - All writes to `room.json` / `transcript.jsonl` must execute inside `withRoomLock(roomId, ...)` (OS kernel `node:sqlite` `BEGIN EXCLUSIVE`).
@@ -64,7 +65,8 @@ See [ADAPTERS.md](./ADAPTERS.md). Native and community clients share the contrac
    - Delayed Precedent Recall runs *only* on post-blind turns when `!noPrecedents`.
 5. **OpenAI JSON Schema Strictness (`STRUCTURED_RESPONSE_SCHEMA`):**
    - Every object in `STRUCTURED_RESPONSE_SCHEMA` must have `additionalProperties: false` and list all properties in `required`, or `codex exec --output-schema` will reject the turn.
-6. **Client-Side UI Safety (`src/ui-page.mjs`):**
+6. **Hybrid Security:** Only enable hosted CORS with explicit `--hybrid`; exact configured origin, loopback Host validation, expiring one-use pairing code and in-memory bearer required for every hosted data/action request. Never add wildcard CORS, bind publicly, put tokens in URLs/storage, or auto-deploy Pages. Treat the configured origin as privileged.
+7. **Client-Side UI Safety (`src/ui-page.mjs`):**
    - Keep client logic in salon.js and styles in salon.css. The renderer hashes the exact embedded script and `test/symposion.test.mjs` validates the extracted `<script>` with `new Function(...)`.
    - Keep the HTTP server bound strictly to `127.0.0.1` with `isAllowedHostHeader()` enforcement.
 

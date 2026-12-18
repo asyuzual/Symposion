@@ -305,10 +305,11 @@ export function runDoctor({ checkAuth = true, checkQuota = false, env = process.
       apiKeyVarsStrippedOnSummon: true,
       agyGlobalUseG1Credits: agySettings.useG1Credits,
       agyPerCallOverrideEnforced: '{"useG1Credits":false}',
+      agyCreditsOptInSupported: true,
       note:
         presentApiKeyVars.length > 0
           ? `Known credential or provider overrides removed by default: ${presentApiKeyVars.join(", ")}. Check each client login.`
-          : "No known billing environment overrides detected. agy receives useG1Credits=false. Check each client login.",
+          : "No known billing environment overrides detected. agy receives useG1Credits=false by default (explicit per-call opt-in available). Check each client login.",
     },
     runtimes: {},
   };

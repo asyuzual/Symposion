@@ -9,11 +9,13 @@ import { getAdapter, listAdapters } from "./adapters/registry.mjs";
 
 const providers = new Map(listAdapters().map(a => [a.id, a.provider]));
 export function routeFor(room, { runtime, handle, model, viaConversationService, pureSubscription = true,
-  allowClaudeViaGoogle = false, noResume, blindRound, access = "read" }) {
+  allowClaudeViaGoogle = false, allowG1Credits = false, allowClaudeWeb = false, noResume, blindRound, access = "read" }) {
   const adapter = getAdapter(runtime);
   const rt = adapter.id;
   if (access !== "read" && !(access === "edit" && adapter.edit))
     throw new Error(rt + ": unsupported access");
+  if (rt === "claude" && allowClaudeWeb === true && access !== "read")
+    throw new Error("Claude web research requires read access.");
   if (viaConversationService && (rt !== "antigravity" || blindRound))
     throw new Error("ConversationService requires a non-blind Antigravity turn.");
   const id = normalizeHandle(handle || rt);
@@ -21,7 +23,7 @@ export function routeFor(room, { runtime, handle, model, viaConversationService,
   if (prev?.nativeSessionId && prev.runtime !== rt) {
     throw new Error("@" + id + " has a " + prev.runtime + " session. Use a separate handle for " + rt + ".");
   }
-  if (viaConversationService && pureSubscription) {
+  if (viaConversationService && (pureSubscription || allowG1Credits === true)) {
     throw new Error("ConversationService cannot enforce the CLI credit setting. Use agy -p or join manually.");
   }
   const resume = adapter.resume && !blindRound && !noResume && !viaConversationService && !!prev?.nativeSessionId;
@@ -32,7 +34,8 @@ export function routeFor(room, { runtime, handle, model, viaConversationService,
   }
   return { runtime: rt, provider: providers.get(rt), handle: id, resume,
     model: model || remembered || "client default", viaGoogle,
-    googleCreditGuard: rt === "antigravity" && !viaConversationService ? "useG1Credits=false requested" : "not applicable",
+    googleCreditGuard: rt === "antigravity" && !viaConversationService ? `useG1Credits=${allowG1Credits === true} requested` : "not applicable",
+    claudeWebAccess: rt === "claude" ? (allowClaudeWeb === true ? "WebSearch/WebFetch requested" : "not requested") : "not applicable",
     stripKeys: adapter.kind === "community" || pureSubscription };
 }
 
@@ -102,7 +105,7 @@ export function roomUsage(store, id, messages = store.readMessages(id, { limit: 
     }
     receipts.push({ seq: msg.seq, at: msg.ts, provider, model, handle: msg.from,
       resumed: p.resumed ?? null, promptBytes: p.promptBytes ?? null,
-      savedBytes: p.savedBytes ?? null, guard: p.googleCreditGuard ?? null,
+      savedBytes: p.savedBytes ?? null, guard: p.googleCreditGuard ?? null, claudeWebAccess: p.claudeWebAccess ?? null,
       fresh: msg.usage?.uncachedInputTokens ?? null, cached: msg.usage?.cachedInputTokens ?? null,
       output: msg.usage?.outputTokens ?? null });
     routes.set(key, row);

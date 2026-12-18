@@ -57,7 +57,7 @@ The Salon's **Usage by client** panel and the CLI **usage** command group publis
 
 Each room stores launch metadata in `attempts.jsonl` without prompt text. A matching published message completes the attempt. A failed, paused, external or interrupted attempt may still incur costs. A started entry without a result can mean a crash or an in-flight turn. An attempt may also fail before the CLI starts. External host turns and unmetered peer posts are outside these totals. Actual credit debits remain unknown. No conversion rate is assumed.
 
-The child CLI environment drops known API keys and provider overrides by default. An explicit CLI-only `--allow-api-fallback` relaxes environment filtering and may incur charges. Every agy CLI turn still requests `useG1Credits=false`. The legacy ConversationService path is unavailable under default protection because it cannot convey this setting. The host app, saved login, alternate providers and account-level billing settings remain outside Symposion's control.
+The child CLI environment drops known API keys and provider overrides by default. An explicit CLI-only `--allow-api-fallback` relaxes environment filtering and may incur charges. Every agy CLI turn requests `useG1Credits=false` by default. To permit G1 credit consumption for one request, select **Allow Antigravity to use G1 credits** in the Salon (Files and options when hosting, Invite a guest, or Independent reviews) and confirm. This resets after each request. CLI users can explicitly pass `--allow-g1-credits` to `summon`, `blind`, or `relay` (applies to all Antigravity turns in that bounded invocation). It does not enable API keys, change global settings, or verify credit charges. MCP agents cannot opt in through MCP launch tools. The legacy ConversationService path is unavailable under default protection because it cannot convey this setting. The host app, saved login, alternate providers and account-level billing settings remain outside Symposion's control.
 
 ## Offline verification
 
@@ -67,3 +67,21 @@ node scripts/replay-folio.mjs /path/to/BANQUET.md
 ```
 
 The replay script reads local Markdown without executing its contents. It sums visible usage labels and simulates same-handle follow-ups from exported prose. It omits historical ledger snapshots, client internals and exact delivery receipts. Only compare prompt bytes between the simulated views. No performance, quality or credit savings follow from that comparison. The older bench-delta-vs-full script uses live clients and can consume quota.
+
+
+### Model picker
+
+In Invite a guest → More options, the model picker reads the selected client's catalog on opening or switching clients. Refresh models bypasses the short in-memory cache. Default leaves model selection to the client; Enter model ID allows unlisted models. Listing does not send a prompt or verify actual entitlement or remaining quota.
+
+- Antigravity: official `agy models`. Effort-specific slugs are preserved.
+- Codex: official app-server `model/list` (catalog may be cached or bundled).
+- Claude Code: optional official Agent SDK `supportedModels()`, using the installed CLI and empty streaming input. For dynamic Claude model discovery, optionally run `npm install --no-save --package-lock=false --omit=optional @anthropic-ai/claude-agent-sdk` from the project. No installation is performed by Symposion. Without a compatible SDK the selector displays clearly marked, unverified Claude aliases. Fable may consume Anthropic usage credits in headless mode.
+- Community clients: default or manual ID unless the adapter offers a listing interface.
+
+Model discovery is local and read-only; it does not retrieve OAuth tokens or enable API keys or G1 credits. Vendor login, model access, and actual billing remain client-controlled.
+
+The Salon displays Markdown tables, headings, lists, quotes, fenced code, inline code, and HTTP(S) links. Wide tables scroll inside the message, not the whole page. Raw HTML is displayed as text; the renderer does not fetch remote images. This is a local Markdown subset, not a complete CommonMark implementation. The underlying transcript and Markdown export are unchanged.
+
+### Claude web research
+
+When inviting Claude Code, select **Allow Claude web research** and confirm; the option is also available when starting an independent round with Claude. CLI users can pass `--allow-claude-web` to `summon`, `blind`, or `relay` with read access. The switch defaults off and is reset after each request. Claude Code stays in `dontAsk` mode; the invocation additionally pre-approves the official WebSearch and WebFetch tools and denies Bash, Edit, Write, and NotebookEdit. No shell network permissions, API keys, or settings files are changed. Search queries and URLs may be transmitted to external services. Do not include private information. Client configuration, managed denies, regional availability and website restrictions may still block research; tool permission is not proof of successful retrieval. The MCP launch tools cannot opt in.

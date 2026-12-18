@@ -453,7 +453,8 @@ test("Editorial Salon HTML embeds syntactically valid JavaScript and required br
   assert.match(html, /New discussion/);
   assert.match(html, /Invite a guest/);
   assert.match(html, /What’s on your mind\?/);
-  assert.match(html, /Still thinking in the doorway\./);
+  assert.match(html, /has the floor\./);
+  assert.match(html, /is gathering their thoughts\./);
   assert.match(html, /Conclude the evening/);
   assert.match(html, /class="welcome-line"/);
 

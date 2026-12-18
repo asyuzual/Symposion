@@ -369,14 +369,14 @@ async function performTurn(
     compact = false,
     dryRun = false,
     maxPromptBytes = null,
-    allowClaudeViaGoogle = false,
+    allowClaudeViaGoogle = false, allowG1Credits = false, allowClaudeWeb = false,
     pureSubscription = true,
     viaConversationService = false,
   }
 ) {
   const room = store.loadRoom(roomId);
   const route = routeFor(room, { runtime, handle, model, viaConversationService, pureSubscription, access,
-    allowClaudeViaGoogle, noResume, blindRound });
+    allowClaudeViaGoogle, allowG1Credits, allowClaudeWeb, noResume, blindRound });
   const { runtime: normalizedRt, handle: participantHandle, resume: isResume } = route;
   const adapter = getAdapter(normalizedRt);
   const existing = room.participants[participantHandle];
@@ -453,6 +453,8 @@ async function performTurn(
       workspace: room.workspace, prompt, schemaFile, schema: STRUCTURED_RESPONSE_SCHEMA,
       sessionId: isResume ? existing.nativeSessionId : null, model, effort, access,
       timeoutMs, pureSubscription, handle: participantHandle,
+      allowG1Credits: normalizedRt === "antigravity" && allowG1Credits === true,
+      allowClaudeWeb: normalizedRt === "claude" && allowClaudeWeb === true,
       ...(viaConversationService ? { viaConversationService, room, store } : {}),
     });
     if (turnResult.asyncConversation) {
@@ -540,6 +542,7 @@ async function performTurn(
         compact: Boolean(compact),
         provider: route.provider,
         googleCreditGuard: route.googleCreditGuard,
+        claudeWebAccess: route.claudeWebAccess,
         resumed: isResume,
         noResume: Boolean(noResume),
         blindRound: Boolean(blindRound),
@@ -584,7 +587,7 @@ export async function runBlindRound(
   roomId,
   guests,
   { instruction = null, effort = null, access = "read", timeoutMs = 180_000, pureSubscription = true,
-    allowClaudeViaGoogle = false, maxPromptBytes = null, dryRun = false } = {}
+    allowClaudeViaGoogle = false, allowG1Credits = false, allowClaudeWeb = false, maxPromptBytes = null, dryRun = false } = {}
 ) {
   if (!Array.isArray(guests) || guests.length === 0) {
     throw new Error("Provide at least one guest spec for a blind round.");
@@ -593,11 +596,11 @@ export async function runBlindRound(
   const snapshotSeq = room.seq;
 
   const specs = guests.map(g => typeof g === "string" ? parseGuestSpec(g) : g);
-  checkRoster(room, specs, allowClaudeViaGoogle, true, access);
+  checkRoster(room, specs, allowClaudeViaGoogle, true, access, allowClaudeWeb);
   // Check the complete roster before starting any guest when a byte cap is configured.
   if (maxPromptBytes !== null && !dryRun) {
     const plan = await runBlindRound(store, roomId, specs, { instruction, effort, access, timeoutMs,
-      pureSubscription, allowClaudeViaGoogle, maxPromptBytes, dryRun: true });
+      pureSubscription, allowClaudeViaGoogle, allowG1Credits, allowClaudeWeb, maxPromptBytes, dryRun: true });
     if (plan.errors.length) throw new Error(plan.errors.map(e => e.error).join(" | "));
   }
   const tasks = specs.map(spec => {
@@ -613,7 +616,7 @@ export async function runBlindRound(
         "Blind Round 1: give your fully independent, concrete analysis before seeing other guests' positions. Surface concrete objections and typed cruxes (value_fork or empirical_probe).",
       timeoutMs,
       blindRound: true,
-      allowClaudeViaGoogle, maxPromptBytes, dryRun,
+      allowClaudeViaGoogle, allowG1Credits, allowClaudeWeb, maxPromptBytes, dryRun,
       noPrecedents: true,
       pureSubscription,
     });
@@ -636,11 +639,11 @@ export async function runBlindRound(
   return { snapshotSeq, results, errors };
 }
 
-function checkRoster(room, guests, allowClaudeViaGoogle, blindRound, access) {
+function checkRoster(room, guests, allowClaudeViaGoogle, blindRound, access, allowClaudeWeb) {
   const seen = new Set();
   for (const guest of guests) {
     const { handle } = routeFor(room, { runtime: guest.runtime, handle: guest.handle, model: guest.model,
-      blindRound, access, allowClaudeViaGoogle });
+      blindRound, access, allowClaudeViaGoogle, allowClaudeWeb });
     if (seen.has(handle)) throw new Error("Duplicate guest @" + handle + " in the roster.");
     seen.add(handle);
   }
@@ -670,7 +673,7 @@ export async function runRelay(
   guestSpecs,
   {
     maxTurns = 4,
-    directed = false, compact = false, allowClaudeViaGoogle = false, maxPromptBytes = null, dryRun = false,
+    directed = false, compact = false, allowClaudeViaGoogle = false, allowG1Credits = false, allowClaudeWeb = false, maxPromptBytes = null, dryRun = false,
     effort = null,
     access = "read",
     instruction = null,
@@ -683,9 +686,9 @@ export async function runRelay(
   if (guests.length === 0) throw new Error("Provide at least one guest for relay.");
 
   const room = store.loadRoom(roomId);
-  checkRoster(room, guests, allowClaudeViaGoogle, false, access);
+  checkRoster(room, guests, allowClaudeViaGoogle, false, access, allowClaudeWeb);
   if (dryRun) return { turns: await Promise.all(guests.map(g => summonIntoRoom(store, roomId,
-    { ...g, instruction, access, noPrecedents, compact, allowClaudeViaGoogle, pureSubscription, maxPromptBytes, dryRun }))),
+    { ...g, instruction, access, noPrecedents, compact, allowClaudeViaGoogle, allowG1Credits, allowClaudeWeb, pureSubscription, maxPromptBytes, dryRun }))),
     stopReason: "preview_current_inputs_only", maxTurnsApplied: 0 };
   if (!Number.isSafeInteger(maxTurns) || maxTurns < 1) throw new Error("Choose a positive number of turns.");
   const effectiveMax = Math.max(1, Math.min(maxTurns, room.maxAutoTurns || 8));
@@ -701,7 +704,7 @@ export async function runRelay(
       runtime: guest.runtime,
       handle: guest.handle,
       model: guest.model,
-      compact, allowClaudeViaGoogle, maxPromptBytes,
+      compact, allowClaudeViaGoogle, allowG1Credits, allowClaudeWeb, maxPromptBytes,
       effort,
       access,
       instruction,

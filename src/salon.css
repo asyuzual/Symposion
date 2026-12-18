@@ -202,7 +202,24 @@ textarea.question-input,.composer textarea{padding:0;background:none;outline:0;l
 .turn-intent{text-transform:capitalize}
 .crest{display:inline-grid;place-items:center;width:28px;height:28px;font-size:var(--ui);font-weight:600;border-radius:50%;background:var(--tint);color:var(--blue);flex:none}
 .crest-google{background:#f3eafd;color:#6c40b4}.crest-openai{background:#dcf3eb;color:#196955}.crest-anthropic{background:#feeddf;color:#944027}.crest-human{background:var(--ink);color:white}
-.turn-prose{line-height:1.7;font-size:16px;color:#2d3040}
+.turn-prose{line-height:1.7;font-size:16px;color:#2d3040;min-width:0;overflow-wrap:anywhere}
+.turn-prose .md-table-scroll{max-width:100%;min-width:0;overflow-x:auto;margin:16px 0;border:1px solid var(--rule);border-radius:8px;scrollbar-color:var(--ink-3) transparent}
+.turn-prose .md-table-scroll:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.turn-prose .md-table{width:100%;border-collapse:collapse;table-layout:auto;font-size:var(--ui);line-height:1.5;letter-spacing:0;color:var(--ink)}
+.turn-prose .md-table th,.turn-prose .md-table td{padding:9px 12px;min-width:6.5rem;max-width:26rem;vertical-align:top;border-bottom:1px solid var(--rule);overflow-wrap:anywhere;white-space:normal}
+.turn-prose .md-table th{background:var(--linen);font-weight:600}
+.turn-prose .md-table td+td,.turn-prose .md-table th+th{border-left:1px solid var(--rule)}
+.turn-prose .md-table tr:last-child td{border-bottom:0}
+.turn-prose .md-table .md-align-left{text-align:left}
+.turn-prose .md-table .md-align-center{text-align:center}
+.turn-prose .md-table .md-align-right{text-align:right;font-variant-numeric:tabular-nums}
+.turn-prose code{white-space:pre-wrap;overflow-wrap:anywhere}
+.turn-prose pre{max-width:100%;overflow:auto;white-space:pre;overflow-wrap:normal}
+.turn-prose pre code{white-space:pre;overflow-wrap:normal;background:none;padding:0}
+.turn-prose a{color:var(--terracotta);text-decoration:underline;text-underline-offset:2px;overflow-wrap:anywhere}
+.turn-prose hr{border:0;border-top:1px solid var(--rule);margin:18px 0}
+.turn-prose ul,.turn-prose ol{margin:0 0 12px;padding-left:1.4em}
+.turn-prose li+li{margin-top:4px}
 .turn-prose p{margin:0 0 12px}
 .turn-prose h1,.turn-prose h2,.turn-prose h3,.turn-prose h4{font-size:1.08em;margin:1.3em 0 .4em}
 .turn-prose>:first-child{margin-top:0}.turn-prose>:last-child{margin-bottom:0}
@@ -226,7 +243,12 @@ pre,.crux-probe-cmd{overflow:auto;padding:14px;white-space:pre-wrap;overflow-wra
 .guest-row{flex-wrap:wrap}
 .empty-state{padding:54px 0 30px;text-align:center;color:var(--ink-3)}
 .banner,.thinking-bar{margin-top:15px;border-radius:10px;background:var(--tint);color:var(--blue);font-size:var(--ui);padding:14px}
-.doorway-whisper{font-style:italic}
+.thinking-bar{display:flex;align-items:baseline;gap:9px;background:var(--linen);border:1px solid var(--rule);padding:12px 14px;line-height:1.5}
+.thinking-bar .pulse-dot{display:inline-block;align-self:center;flex:none;width:6px;height:6px;background:var(--accent);border-radius:50%;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 14%,transparent)}
+.thinking-copy{min-width:0;flex:1;overflow-wrap:anywhere;font-family:var(--sans);font-size:var(--body-size,16px)}
+.thinking-guest{color:var(--terracotta);color:color-mix(in srgb,var(--accent) 72%,var(--ink));font-weight:650;letter-spacing:-.02em}
+.thinking-phrase{font-family:"Iowan Old Style",Baskerville,Georgia,serif;font-style:italic;font-size:1.06em;font-weight:400}
+.thinking-time{flex:none;font-family:var(--mono);font-size:var(--ui);font-variant-numeric:tabular-nums;color:var(--ink-3)}
 .modal-backdrop{padding:18px;z-index:60;align-items:center;justify-content:center}
 .modal-backdrop.open{display:flex}
 .modal{width:min(100%,520px);max-height:90vh;max-height:90dvh;background:white;border-radius:20px;overflow:auto;padding:28px;box-shadow:none;overflow-wrap:anywhere}
@@ -976,3 +998,19 @@ html:has(#palette[open]),html:has(.modal-backdrop.open){overflow:hidden}
 #clientStatus>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:8px 0}
 #clientStatus span{color:var(--ink-3);font-size:var(--ui);text-align:right}
 [data-for="invRuntime"] .choice{max-width:100%;overflow-wrap:anywhere}
+
+/* Model picker uses the native accessible select; IDs remain editable when needed. */
+#invModelSelect{width:100%;min-width:0;font-size:var(--ui);margin:4px 0;padding:8px 6px;background:var(--paper);border:1px solid var(--rule);border-radius:6px}
+#invModelStatus{white-space:normal;margin:4px 0;font-size:var(--ui);color:var(--ink-2)}
+#invModelRefresh{font-size:var(--ui);padding:4px 7px;min-height:24px;margin:2px 0}
+
+/* Hybrid uses the same Salon; only the pairing screen is new. */
+html[data-hybrid="1"]:not([data-paired="1"]) body > :not(#hybridGate):not(script) { display:none!important; }
+html[data-hybrid="1"]:not([data-paired="1"]) #hybridGate { display:block!important; }
+#hybridGate { max-width:520px;margin:12vh auto;padding:0 24px;line-height:1.65; }
+#hybridGate h1 { font-size:clamp(27px,4vw,40px);font-weight:450;line-height:1.2; }
+#hybridGate label { display:block;margin-top:24px; }
+#hybridGate input { width:100%;margin:8px 0 18px;padding:12px;border:1px solid currentColor;border-radius:8px;background:transparent;color:inherit; }
+#hybridGate button { background:var(--ink,#262626);color:var(--paper,#fff);border:0;border-radius:24px;padding:10px 22px; }
+#hybridGate a { color:inherit;text-decoration:underline;text-underline-offset:3px; }
+#hybridStatus { min-height:1.5em;overflow-wrap:anywhere; }

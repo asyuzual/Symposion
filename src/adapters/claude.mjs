@@ -97,7 +97,9 @@ export async function runClaudeTurn({
   access = "read",
   timeoutMs = 180_000,
   pureSubscription = true,
+  allowClaudeWeb = false,
 }) {
+  if (allowClaudeWeb === true && access !== "read") throw new Error("Claude web research requires read access.");
   const discovered = discoverClaudeBinary();
   if (!discovered) {
     throw new Error(
@@ -113,9 +115,15 @@ export async function runClaudeTurn({
     args.push("--model", model);
   }
   if (access === "edit") {
-    args.push("--permission-mode", "auto");
+    args.push("--permission-mode", "auto", "--disallowedTools", "WebSearch,WebFetch");
   } else {
-    args.push("--permission-mode", "dontAsk", "--allowedTools", "Read,Glob,Grep");
+    const allowed = ["Read", "Glob", "Grep"];
+    if (allowClaudeWeb === true) allowed.push("WebSearch", "WebFetch");
+    args.push("--permission-mode", "dontAsk", "--allowedTools", allowed.join(","));
+    // Bare web-tool grants do not extend the shell sandbox domain allowlist.
+    // Do not grant Bash or editing permissions for a research invocation.
+    if (allowClaudeWeb === true) args.push("--disallowedTools", "Bash,Edit,Write,NotebookEdit");
+    else args.push("--disallowedTools", "WebSearch,WebFetch,Bash,Edit,Write,NotebookEdit"); // No carry-over of web consent on resume.
   }
   if (schema) {
     args.push("--json-schema", JSON.stringify(schema));

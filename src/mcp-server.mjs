@@ -8,7 +8,7 @@ import { summonIntoRoom, runBlindRound } from "./adapters/index.mjs";
 const PROTOCOL_VERSION = "2025-03-26";
 const SERVER_INFO = {
   name: "symposion",
-  version: "0.3.2",
+  version: "0.4.0",
 };
 
 const TOOLS = [

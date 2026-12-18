@@ -1,8 +1,11 @@
 import http from "node:http";
+import { VERSION, HYBRID_PROTOCOL, WEB_ORIGIN, createPairing, pairPage } from "./hybrid.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { SymposionStore, defaultBaseDir } from "./store.mjs";
+import { listAdapters } from "./adapters/registry.mjs";
+import { createModelCatalog } from "./models.mjs";
 import { runDoctor } from "./discovery.mjs";
 import { usageSummary } from "./usage.mjs";
 import { summonIntoRoom, runBlindRound } from "./adapters/index.mjs";
@@ -55,9 +58,11 @@ function sendJson(res, status, data) {
   res.end(body);
 }
 
-export function createUiServer({ baseDir = defaultBaseDir(), port = 4321 } = {}) {
+export function createUiServer({ baseDir = defaultBaseDir(), port = 4321, hybrid = false, webOrigin = WEB_ORIGIN, pairingOptions } = {}) {
+  const pairing = hybrid ? createPairing(webOrigin, pairingOptions) : null;
   const store = new SymposionStore(baseDir);
   const sseClients = new Set();
+  const getModels = createModelCatalog();
 
   const broadcast = (event, payload) => {
     const frame = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
@@ -100,14 +105,71 @@ export function createUiServer({ baseDir = defaultBaseDir(), port = 4321 } = {})
       return;
     }
 
-    if (req.method === "POST" && req.headers.origin && req.headers.origin !== "http://" + req.headers.host) {
-      sendJson(res, 403, { error: "Use the local Salon origin." });
-      return;
-    }
     const url = new URL(req.url || "/", `http://${req.headers.host}`);
     const pathname = url.pathname;
-
+    const origin = req.headers.origin;
+    const localOrigin = "http://" + req.headers.host;
+    const crossOrigin = Boolean(origin && origin !== localOrigin);
+    const external = ["cross-site", "same-site"].includes(req.headers["sec-fetch-site"]);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Vary", "Origin");
     try {
+      if (crossOrigin) {
+        if (!pairing || origin !== pairing.origin || !pathname.startsWith("/api/")) {
+          sendJson(res, 403, { error: "Untrusted origin" }); return;
+        }
+        res.setHeader("Access-Control-Allow-Origin", origin);
+        if (req.method === "OPTIONS") {
+          const method = req.headers["access-control-request-method"];
+          const headers = String(req.headers["access-control-request-headers"] || "").toLowerCase().split(",").map(v => v.trim()).filter(Boolean);
+          if (!["GET", "POST"].includes(method) || headers.some(h => !["authorization", "content-type"].includes(h))) {
+            sendJson(res, 403, { error: "Invalid preflight" }); return;
+          }
+          res.setHeader("Access-Control-Allow-Methods", "GET, POST");
+          res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
+          if (req.headers["access-control-request-private-network"] === "true") res.setHeader("Access-Control-Allow-Private-Network", "true");
+          res.writeHead(204, { "Cache-Control": "no-store" }); res.end(); return;
+        }
+        if (req.method === "GET" && pathname === "/api/hybrid/health") {
+          sendJson(res, 200, { version: VERSION, protocol: HYBRID_PROTOCOL }); return;
+        }
+        if (req.method === "POST" && pathname === "/api/hybrid/pair") {
+          if (!/^application\/json(?:;|$)/i.test(req.headers["content-type"] || "")) {
+            sendJson(res, 415, { error: "JSON required" }); return;
+          }
+          const { code, protocol } = await readJsonBody(req, 1024);
+          const { status, ...result } = pairing.pair(code, protocol);
+          sendJson(res, status, result); return;
+        }
+        if (!pairing.authorized(req.headers.authorization)) {
+          sendJson(res, 401, { error: "Pair the Companion first" }); return;
+        }
+        if (req.method === "POST" && pathname === "/api/hybrid/disconnect") {
+          pairing.revoke(); sendJson(res, 200, { ok: true }); return;
+        }
+        if (req.method === "GET" && pathname === "/api/hybrid/adapters") {
+          sendJson(res, 200, { ids: listAdapters().filter(a => a.kind === "community" && a.enabled).map(a => a.id) }); return;
+        }
+        if (pathname === "/api/events") {
+          sendJson(res, 405, { error: "Use authenticated polling" }); return;
+        }
+      } else {
+        // A cross-site form or image without Origin must never reach the API.
+        if ((external && (pathname.startsWith("/api/") || req.method !== "GET")) ||
+            (req.method === "POST" && pathname === "/pair/revoke" && origin !== localOrigin)) {
+          sendJson(res, 403, { error: "Use the local Salon origin" }); return;
+        }
+        if (pairing && req.method === "GET" && pathname === "/pair") {
+          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" });
+          res.end(pairPage(pairing)); return;
+        }
+        if (pairing && req.method === "POST" && pathname === "/pair/revoke") {
+          pairing.revoke(); res.writeHead(303, { Location: "/pair", "Cache-Control": "no-store" }); res.end(); return;
+        }
+      }
       if (req.method === "GET" && pathname === "/") {
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
         res.end(renderSalonHtml({ baseDir: store.baseDir }));
@@ -130,6 +192,16 @@ export function createUiServer({ baseDir = defaultBaseDir(), port = 4321 } = {})
         const checkAuth = url.searchParams.get("auth") !== "0";
         const checkQuota = url.searchParams.get("quota") === "1";
         sendJson(res, 200, runDoctor({ checkAuth, checkQuota }));
+        return;
+      }
+
+      if (req.method === "POST" && pathname === "/api/models") {
+        const { runtime, refresh } = await readJsonBody(req, 4096);
+        if (typeof runtime !== "string" || !/^[a-z0-9_-]{1,64}$/.test(runtime)) {
+          sendJson(res, 400, { error: "Invalid runtime" });
+          return;
+        }
+        sendJson(res, 200, await getModels(runtime, refresh === true));
         return;
       }
 
@@ -318,6 +390,8 @@ export function createUiServer({ baseDir = defaultBaseDir(), port = 4321 } = {})
           blindRound: Boolean(body.blindRound),
           pureSubscription: true,
           dryRun: body.dryRun === true, maxPromptBytes: body.maxPromptBytes,
+          allowG1Credits: body.allowG1Credits === true,
+          allowClaudeWeb: body.allowClaudeWeb === true,
           viaConversationService: Boolean(body.viaConversationService),
           compact: body.compact === true,
           allowClaudeViaGoogle: body.allowClaudeViaGoogle === true,
@@ -337,6 +411,8 @@ export function createUiServer({ baseDir = defaultBaseDir(), port = 4321 } = {})
           access: body.access || "read",
           pureSubscription: true,
           dryRun: body.dryRun === true, maxPromptBytes: body.maxPromptBytes,
+          allowG1Credits: body.allowG1Credits === true,
+          allowClaudeWeb: body.allowClaudeWeb === true,
         });
         broadcast("room_updated", { roomId });
         sendJson(res, 200, result);

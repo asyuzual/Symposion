@@ -76,6 +76,61 @@ test("naming a Google-hosted Claude or resuming one requires explicit consent",a
   assert.equal(report.unpublished.length,0);
 });
 
+test("G1 credits require an explicit invocation opt-in, including after a quota pause",async t=>{
+  const {store,id,root,call,log}=fixture(t);
+  const opts={runtime:"agy",allowClaudeViaGoogle:true};
+  const paused=await call({...opts,instruction:"PAUSE-HERE"});
+  assert.equal(paused.mode,"paused_quota");
+  const resumed=await call({...opts,allowG1Credits:true});
+  assert.equal(resumed.message.provenance.googleCreditGuard,"useG1Credits=true requested");
+  assert.equal(store.loadRoom(id).participants.antigravity.quotaState.status,"ok");
+  await call(opts);
+  await call({...opts,allowG1Credits:"true"});
+  const blind=await runBlindRound(store,id,["claude","other:agy"],{allowG1Credits:true});
+  assert.equal(blind.errors.length,0);
+  await runRelay(store,id,["other:agy"],{maxTurns:1,allowClaudeViaGoogle:true,allowG1Credits:true});
+  const agyCalls=log().filter(x=>x.args.includes("--sandbox"));
+  assert.deepEqual(agyCalls.map(x=>JSON.parse(x.args[x.args.indexOf("--settings")+1]).useG1Credits),
+    [false,true,false,false,true,true]);
+  assert.ok(log().every(x=>!x.keyPresent));
+  assert.ok(log().filter(x=>!x.args.includes("--sandbox")).every(x=>!x.args.includes("--settings")));
+  await assert.rejects(call({...opts,viaConversationService:true,pureSubscription:false,allowG1Credits:true}),/credit setting/);
+  const run=(...args)=>JSON.parse(execFileSync(process.execPath,[bin,...args,"--home",root,"--json"],{encoding:"utf8"}));
+  assert.equal(run("summon",id,"--runtime","agy","--as","new","--dry-run","--allow-g1-credits").googleCreditGuard,"useG1Credits=true requested");
+  assert.equal(run("summon",id,"--runtime","agy","--as","new","--dry-run").googleCreditGuard,"useG1Credits=false requested");
+  assert.equal(run("blind",id,"--guests","new:agy","--dry-run","--allow-g1-credits").results[0].googleCreditGuard,"useG1Credits=true requested");
+  assert.equal(run("relay",id,"--between","new:agy","--dry-run","--allow-g1-credits").turns[0].googleCreditGuard,"useG1Credits=true requested");
+});
+
+test("Claude web research is a read-only per-invocation opt-in, not a permission-mode bypass",async t=>{
+  const {store,id,root,call,log}=fixture(t);
+  await call();
+  const first=await call({allowClaudeWeb:true});
+  assert.equal(first.message.provenance.claudeWebAccess,"WebSearch/WebFetch requested");
+  await call(); // native resume: previous consent must not carry over
+  await call({allowClaudeWeb:"true"});
+  const blind=await runBlindRound(store,id,["claude","agy"],{allowClaudeWeb:true});
+  assert.equal(blind.errors.length,0);
+  await runRelay(store,id,["claude"],{maxTurns:1,allowClaudeWeb:true});
+  const calls=log().filter(x=>!x.args.includes("--sandbox"));
+  const arg=(x,key)=>x.args[x.args.indexOf(key)+1];
+  assert.deepEqual(calls.map(x=>arg(x,"--allowedTools")),[
+    "Read,Glob,Grep","Read,Glob,Grep,WebSearch,WebFetch","Read,Glob,Grep","Read,Glob,Grep",
+    "Read,Glob,Grep,WebSearch,WebFetch","Read,Glob,Grep,WebSearch,WebFetch"]);
+  assert.deepEqual(calls.map(x=>arg(x,"--disallowedTools")),[
+    "WebSearch,WebFetch,Bash,Edit,Write,NotebookEdit","Bash,Edit,Write,NotebookEdit","WebSearch,WebFetch,Bash,Edit,Write,NotebookEdit","WebSearch,WebFetch,Bash,Edit,Write,NotebookEdit",
+    "Bash,Edit,Write,NotebookEdit","Bash,Edit,Write,NotebookEdit"]);
+  assert.ok(calls.every(x=>arg(x,"--permission-mode")==="dontAsk" && !x.keyPresent));
+  assert.ok(log().filter(x=>x.args.includes("--sandbox")).every(x=>!x.args.includes("--allowedTools")));
+  await assert.rejects(call({allowClaudeWeb:true,access:"edit"}),/requires read access/);
+  await assert.rejects(runBlindRound(store,id,["claude"],{allowClaudeWeb:true,access:"edit"}),/requires read access/);
+  const run=(...args)=>JSON.parse(execFileSync(process.execPath,[bin,...args,"--home",root,"--json"],{encoding:"utf8"}));
+  assert.equal(run("summon",id,"--runtime","claude","--dry-run","--allow-claude-web").claudeWebAccess,"WebSearch/WebFetch requested");
+  assert.equal(run("summon",id,"--runtime","claude","--dry-run").claudeWebAccess,"not requested");
+  assert.equal(run("blind",id,"--guests","claude","--dry-run","--allow-claude-web").results[0].claudeWebAccess,"WebSearch/WebFetch requested");
+  assert.equal(run("relay",id,"--between","claude","--dry-run","--allow-claude-web").turns[0].claudeWebAccess,"WebSearch/WebFetch requested");
+});
+
 test("CLI previews and byte caps do not launch providers or advance room state",async t=>{
   const {store,id,root,log,call} = fixture(t);
   const run = (...args) => JSON.parse(execFileSync(process.execPath,[bin,...args,"--home",root,"--json"],{encoding:"utf8"}));
@@ -170,6 +225,23 @@ test("MCP and Salon preview, route controls, usage and origin checks",async t=>{
   assert.equal((await post({runtime:"claude"},"https://example.org")).status,403);
   assert.equal((await post({runtime:"antigravity",model:"claude-opus",pureSubscription:false})).status,400);
   assert.equal((await (await post({runtime:"claude",dryRun:true,pureSubscription:false})).json()).stripKeys,true);
+  for(const value of [undefined,false,"true",true]){
+    const plan=await (await post({runtime:"antigravity",dryRun:true,allowG1Credits:value,pureSubscription:false})).json();
+    assert.equal(plan.googleCreditGuard,`useG1Credits=${value===true} requested`);
+    assert.equal(plan.stripKeys,true);
+  }
+  const blind=await (await fetch(base+"/blind",{method:"POST",headers:{"Content-Type":"application/json",Origin:url},body:JSON.stringify({guests:["antigravity"],dryRun:true,allowG1Credits:true})})).json();
+  assert.equal(blind.results[0].googleCreditGuard,"useG1Credits=true requested");
+  const agent=await handleRequest({id:2,jsonrpc:"2.0",method:"tools/call",params:{name:"symposion_summon",arguments:{room_id:id,runtime:"antigravity",dry_run:true,allowG1Credits:true,allow_g1_credits:true}}});
+  assert.equal(JSON.parse(agent.result.content[0].text).googleCreditGuard,"useG1Credits=false requested");
+  for(const value of [undefined,"true",true]){
+    const plan=await (await post({runtime:"claude",dryRun:true,allowClaudeWeb:value})).json();
+    assert.equal(plan.claudeWebAccess,value===true?"WebSearch/WebFetch requested":"not requested");
+  }
+  const webBlind=await (await fetch(base+"/blind",{method:"POST",headers:{"Content-Type":"application/json",Origin:url},body:JSON.stringify({guests:["claude"],dryRun:true,allowClaudeWeb:true})})).json();
+  assert.equal(webBlind.results[0].claudeWebAccess,"WebSearch/WebFetch requested");
+  const webAgent=await handleRequest({id:3,jsonrpc:"2.0",method:"tools/call",params:{name:"symposion_summon",arguments:{room_id:id,runtime:"claude",dry_run:true,allowClaudeWeb:true,allow_claude_web:true}}});
+  assert.equal(JSON.parse(webAgent.result.content[0].text).claudeWebAccess,"not requested");
   assert.equal(log().length,0);
   assert.equal((await post({runtime:"claude"})).status,200);
   assert.equal((await (await fetch(base)).json()).usage.routes[0].provider,"Anthropic");
@@ -201,6 +273,7 @@ test("Salon event handlers respect an empty selection and a declined Google rout
   const fetch=async (p,opts)=>{
     paths.push([p,opts.method]);
     const data=p==="/api/doctor"?{runtimes:{codex:{canSummon:true}}}:
+      p==="/api/models"?{models:JSON.parse(opts.body).runtime==="antigravity"?[{id:"gemini-4-neon-high",label:"Gemini 4 Neon (High)"}]:[{id:"codex-model",label:"Codex model"}],note:"Client catalog"}:
       {room:store.roomSummary(store.loadRoom(id)),messages:[],matchingPrecedents:[],usage:roomUsage(store,id)};
     return {ok:true,json:async()=>data};
   };
@@ -220,10 +293,39 @@ test("Salon event handlers respect an empty selection and a declined Google rout
   assert.match(get("routeTotals").innerHTML,/Credits unknown/);
   get("invRuntime").value="antigravity";
   get("invRuntime").change();
+  await new Promise(r=>setImmediate(r));
+  assert.match(get("invModelSelect").innerHTML,/gemini-4-neon-high/);
+  get("invModelSelect").value="gemini-4-neon-high";
+  get("invModelSelect").change();
+  assert.equal(get("invModel").value,"gemini-4-neon-high");
+  assert.equal(get("invModel").hidden,true);
+  get("invModelSelect").value="__custom";
+  get("invModelSelect").change();
+  assert.equal(get("invModel").hidden,false);
   get("invModel").value="claude-sonnet";
   assert.match(get("invRoute").textContent,/Google quota/);
   await get("btnConfirmInvite").click();
   assert.equal(confirmed,1);
+  get("invModel").value="";
+  get("invCredits").checked=true;
+  await get("btnConfirmInvite").click();
+  assert.equal(confirmed,2);
+  get("invRuntime").value="codex";
+  get("invRuntime").change();
+  assert.equal(get("invCredits").checked,false);
+  await new Promise(r=>setImmediate(r));
+  assert.match(get("invModelSelect").innerHTML,/codex-model/);
+  assert.doesNotMatch(get("invModelSelect").innerHTML,/gemini-4-neon-high/);
+  assert.equal(get("invModel").value,"");
+  get("invRuntime").value="claude";
+  get("invRuntime").change();
+  assert.equal(get("invClaudeWebRow").hidden,false);
+  get("invClaudeWeb").checked=true;
+  await get("btnConfirmInvite").click();
+  assert.equal(confirmed,3);
+  get("invRuntime").value="codex";
+  get("invRuntime").change();
+  assert.equal(get("invClaudeWeb").checked,false);
   assert.ok(!paths.some(([p])=>/\/(blind|summon)$/.test(p)));
 });
 
