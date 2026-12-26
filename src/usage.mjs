@@ -9,9 +9,11 @@ import { getAdapter, listAdapters } from "./adapters/registry.mjs";
 
 const providers = new Map(listAdapters().map(a => [a.id, a.provider]));
 export function routeFor(room, { runtime, handle, model, viaConversationService, pureSubscription = true,
-  allowClaudeViaGoogle = false, allowG1Credits = false, allowClaudeWeb = false, noResume, blindRound, access = "read" }) {
+  protocolVersion, allowClaudeViaGoogle = false, allowG1Credits = false, allowClaudeWeb = false, noResume, blindRound, access = "read" }) {
   const adapter = getAdapter(runtime);
   const rt = adapter.id;
+  if (adapter.wireVersion && (protocolVersion !== adapter.wireVersion || model))
+    throw new Error(rt + ": use a v1 team spec with this fixed peer. Do not set a model.");
   if (access !== "read" && !(access === "edit" && adapter.edit))
     throw new Error(rt + ": unsupported access");
   if (adapter.vendor === "deepseek" && model)
@@ -45,6 +47,21 @@ export function routeFor(room, { runtime, handle, model, viaConversationService,
 // Regular turns can share a room, but only one can drive each native session.
 // Blind intake and edits hold the room's turn lease exclusively until completion.
 // This is separate from the short store lock, so manual posts and reads still work.
+// A worker holds an exclusive lease until every branch has published or
+// stopped. Probe it without blocking, trusting PID files or creating state.
+export function turnBusy(store, roomId) {
+  const file = path.join(store.roomDir(roomId), ".turns.sqlite");
+  if (!fs.existsSync(file)) return false;
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    db.exec("SELECT count(*) FROM sqlite_schema;");
+    return false;
+  } catch (error) {
+    if (/locked|busy/i.test(error.message)) return true;
+    throw error;
+  } finally { db.close(); }
+}
+
 export async function withTurnLease(store, roomId, handle, task) {
   const leases = [];
   function acquire(file, shared = false) {

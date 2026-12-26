@@ -19,7 +19,7 @@ function cleanCodexEnv(baseEnv = process.env, { pureSubscription = true } = {}) 
   return env;
 }
 
-export function parseCodexJsonl(stdout) {
+export function parseCodexJsonl(stdout, { terminalOnly = false } = {}) {
   let threadId = null;
   let finalAnswer = null;
   let lastAgentMessage = null;
@@ -47,7 +47,8 @@ export function parseCodexJsonl(stdout) {
     if (evt.type === "item.completed" && evt.item) {
       const item = evt.item;
       if (item.type === "agent_message" && typeof item.text === "string") {
-        lastAgentMessage = item.text;
+        // Some versions omit phase. Explicit commentary is never a team result.
+        if (!terminalOnly || item.phase == null) lastAgentMessage = item.text;
         if (item.phase === "final_answer") {
           finalAnswer = item.text;
         }
@@ -90,7 +91,7 @@ export async function runCodexTurn({
   effort = null,
   access = "read",
   timeoutMs = 180_000,
-  pureSubscription = true,
+  pureSubscription = true, team = false, lean = false, frame,
 }) {
   const discovered = discoverCodexBinary();
   if (!discovered) {
@@ -113,6 +114,17 @@ export async function runCodexTurn({
     args.push(sessionId, "-");
   } else {
     args.push("exec", "--json", "--skip-git-repo-check", "-C", workspace);
+    if (team) args.push("--ephemeral", "--no-subagents", "--web-search", "disabled");
+    if (team === true && lean === true && access === "read" && pureSubscription === true) {
+      // Scope changes to this fresh turn. Keep user login/provider selection,
+      // policy rules and project instructions intact.
+      args.push("--no-read-memories");
+      const disabled = ["apps", "plugins", "browser_use", "in_app_browser", "computer_use",
+        "image_generation", "multi_agent_v2"];
+      if (!frame?.files?.length && !frame?.inputs?.some(input => input.path))
+        disabled.push("shell_tool", "unified_exec", "view_image");
+      for (const feature of disabled) args.push("--disable", feature);
+    }
     if (access === "edit") {
       args.push("--approve-for-me");
     } else {
@@ -130,7 +142,7 @@ export async function runCodexTurn({
     timeoutMs,
   });
 
-  const parsed = parseCodexJsonl(res.stdout);
+  const parsed = parseCodexJsonl(res.stdout, { terminalOnly: team });
   const combinedErr = `${parsed.errors.join("; ")} ${res.stderr}`.trim();
 
   if (res.code !== 0 || parsed.turnFailed || !parsed.turnCompleted) {
@@ -177,12 +189,17 @@ function execWithStdin(bin, args, input, { cwd, env, timeoutMs }) {
     });
     let stdout = "";
     let stderr = "";
-    let timedOut = false;
+    let timeoutError, forceStop;
 
     const timer = setTimeout(() => {
-      timedOut = true;
+      timeoutError = Object.assign(new Error(`Codex CLI timed out after ${timeoutMs}ms`),
+        { code: "EXECUTION_TIMEOUT", timeoutMs });
       child.kill("SIGTERM");
-      setTimeout(() => child.kill("SIGKILL"), 3000).unref();
+      forceStop = setTimeout(() => {
+        child.kill("SIGKILL");
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }, 3000).unref();
     }, timeoutMs);
 
     child.stdout.on("data", (chunk) => {
@@ -193,33 +210,18 @@ function execWithStdin(bin, args, input, { cwd, env, timeoutMs }) {
     });
     child.on("error", (err) => {
       clearTimeout(timer);
-      reject(err);
+      reject(timeoutError ?? err);
     });
     child.on("close", (code) => {
       clearTimeout(timer);
-      if (timedOut) {
-        const events = stdout
-          .split(/\r?\n/)
-          .filter((l) => l.trim().startsWith("{"))
-          .map((l) => {
-            try {
-              const e = JSON.parse(l);
-              return e.type === "item.completed" ? `${e.type}:${e.item?.type || "?"}` : e.type;
-            } catch {
-              return "json";
-            }
-          });
-        reject(
-          new Error(
-            `Codex CLI timed out after ${timeoutMs}ms (events seen: ${events.length}, tail: ${events.slice(-5).join(",") || "none"})`
-          )
-        );
-        return;
-      }
+      clearTimeout(forceStop);
+      if (timeoutError) return reject(timeoutError);
       resolve({ code, stdout, stderr });
     });
 
-    child.stdin.write(input, "utf8");
-    child.stdin.end();
+    child.stdin.on("error", err => {
+      if (!timeoutError && err.code !== "EPIPE") reject(err);
+    });
+    child.stdin.end(input, "utf8");
   });
 }

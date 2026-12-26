@@ -8,7 +8,13 @@ function launch({ command, args, cwd, env, timeoutMs, input }) {
       cwd, env, encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL",
       maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell: false,
     }, (err, stdout, stderr) => {
-      if (err?.killed) return reject(new Error("Adapter timed out or exceeded the output limit"));
+      // execFile also kills clients for oversized output. Only a clock
+      // expiry is a timeout sample for future scheduling.
+      if (err?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
+        return reject(new Error("Adapter exceeded the output limit"));
+      if (err?.killed && err.signal === "SIGKILL")
+        return reject(Object.assign(new Error(`Adapter timed out after ${timeoutMs}ms`),
+          { code: "EXECUTION_TIMEOUT", timeoutMs }));
       if (err && typeof err.code !== "number") return reject(new Error("Cannot execute adapter: " + (err.code || "unknown")));
       resolve({ code: err?.code ?? 0, stdout, stderr });
     });
@@ -63,6 +69,7 @@ export function communityCli(spec, execute = launch) {
     try { event = parse(stdout); }
     catch { throw new Error(id + ": invalid response"); }
     if (event?.status === "quota") quota(event.resetAt);
+    if (event?.peerError) throw new Error(id + ": " + event.peerError);
     if (event?.status !== "complete") throw new Error(id + ": no successful terminal event");
     if (resume && (!event.sessionId || (sessionId && event.sessionId !== sessionId)))
       throw new Error(id + ": missing or changed session id");

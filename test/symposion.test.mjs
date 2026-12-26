@@ -8,8 +8,6 @@ import { fileURLToPath } from "node:url";
 import { SymposionStore, scrubSecrets } from "../src/store.mjs";
 import { summonIntoRoom, runBlindRound, runRelay } from "../src/adapters/index.mjs";
 import { createMcpHandler } from "../src/mcp-server.mjs";
-import { createUiServer } from "../src/ui-server.mjs";
-import { renderSalonHtml } from "../src/ui-page.mjs";
 import { runSetup, runUninstall, stripMcpTomlSections } from "../src/setup.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -388,15 +386,18 @@ console.log(JSON.stringify({ type: "result", session_id: "claude-sess-xyz", is_e
   }
 });
 
-test("MCP server handles initialize, 14 tools, resources (BANQUET.md & PRECEDENTS.md), read_pin, and prompts", async () => {
+test("MCP server handles initialize, 17 tools, resources (BANQUET.md & PRECEDENTS.md), read_pin, and prompts", async () => {
   const dir = makeTempDir();
   const { handleRequest } = createMcpHandler({ baseDir: dir });
 
   const init = await handleRequest({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
   assert.equal(init.result.serverInfo.name, "symposion");
+  assert.equal(init.result.serverInfo.version, JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url))).version);
 
   const tools = await handleRequest({ jsonrpc: "2.0", id: 2, method: "tools/list" });
-  assert.equal(tools.result.tools.length, 14);
+  assert.equal(tools.result.tools.length, 17);
+  assert.ok(tools.result.tools.some((t) => t.name === "symposion_team"));
+  assert.ok(tools.result.tools.some((t) => t.name === "symposion_continue"));
   assert.ok(tools.result.tools.some((t) => t.name === "symposion_blind_round"));
   assert.ok(tools.result.tools.some((t) => t.name === "symposion_conclude"));
 
@@ -434,8 +435,15 @@ test("MCP server handles initialize, 14 tools, resources (BANQUET.md & PRECEDENT
   });
 
   const resources = await handleRequest({ jsonrpc: "2.0", id: 7, method: "resources/list" });
-  assert.ok(resources.result.resources.some((r) => r.uri === "symposion://banquet/mcp-banquet/BANQUET.md"));
-  assert.ok(resources.result.resources.some((r) => r.uri === "symposion://precedents/PRECEDENTS.md"));
+  for (const [uri, expected] of [
+    ["symposion://banquet/mcp-banquet/BANQUET.md", /Symposion Banquet: `mcp-banquet`/],
+    ["symposion://precedents/PRECEDENTS.md", /Always test pins\./],
+  ]) {
+    assert.ok(resources.result.resources.some(r => r.uri === uri));
+    const read = await handleRequest({ jsonrpc: "2.0", id: uri, method: "resources/read", params: { uri } });
+    assert.equal(read.result.contents[0].mimeType, "text/markdown");
+    assert.match(read.result.contents[0].text, expected);
+  }
 
   const prompt = await handleRequest({
     jsonrpc: "2.0",
@@ -444,78 +452,6 @@ test("MCP server handles initialize, 14 tools, resources (BANQUET.md & PRECEDENT
     params: { name: "symposion_banquet", arguments: { room_id: "mcp-banquet", goal: "Test" } },
   });
   assert.match(prompt.result.messages[0].content.text, /symposion_blind_round/);
-});
-
-test("Editorial Salon HTML embeds syntactically valid JavaScript and required brand copy", () => {
-  const html = renderSalonHtml({ baseDir: "/tmp/test" });
-  assert.match(html, /Save a seat for Socrates\./);
-  assert.match(html, /aria-label="Start discussion"/);
-  assert.match(html, /New discussion/);
-  assert.match(html, /Invite a guest/);
-  assert.match(html, /What’s on your mind\?/);
-  assert.match(html, /has the floor\./);
-  assert.match(html, /is gathering their thoughts\./);
-  assert.match(html, /Conclude the evening/);
-  assert.match(html, /class="welcome-line"/);
-
-  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-  assert.ok(scriptMatch, "Expected inline <script> block");
-  // Throws SyntaxError if any template escaping or JS syntax error exists
-  new Function(scriptMatch[1]);
-});
-
-test("UI HTTP server serves Editorial Salon, typed cruxes, conclude/precedents, markdown export, and rejects non-loopback Host headers", async () => {
-  const dir = makeTempDir();
-  const ui = createUiServer({ baseDir: dir, port: 0 });
-  const info = await ui.listen();
-  try {
-    const htmlRes = await fetch(info.url);
-    assert.equal(htmlRes.status, 200);
-    assert.match(await htmlRes.text(), /Save a seat for Socrates/);
-
-    const createRes = await fetch(`${info.url}/api/rooms`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: "ui-banquet", goal: "Test Salon UI", workspace: dir }),
-    });
-    assert.equal(createRes.status, 201);
-
-    const cruxRes = await fetch(`${info.url}/api/rooms/ui-banquet/cruxes`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "empirical_probe", title: "Measure payload size", probe: "SELECT SUM(LENGTH(media_json)) FROM memos" }),
-    });
-    assert.equal(cruxRes.status, 201);
-
-    const concludeRes = await fetch(`${info.url}/api/rooms/ui-banquet/conclude`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        summary: "Measured first.",
-        precedent: { decision: "Measure before migrating.", reopeningCondition: "When payload > 1MB." },
-      }),
-    });
-    assert.equal(concludeRes.status, 200);
-
-    const exportRes = await fetch(`${info.url}/api/rooms/ui-banquet/export`);
-    assert.equal(exportRes.status, 200);
-    assert.match(await exportRes.text(), /Symposion Banquet: `ui-banquet`/);
-
-    // Reject DNS-rebinding Host header
-    const net = await import("node:net");
-    const statusLine = await new Promise((resolve, reject) => {
-      const sock = net.createConnection({ host: "127.0.0.1", port: info.port }, () => {
-        sock.write("GET /api/rooms HTTP/1.1\r\nHost: evil.example.com\r\nConnection: close\r\n\r\n");
-      });
-      let data = "";
-      sock.on("data", (c) => (data += c.toString("utf8")));
-      sock.on("end", () => resolve(data.split("\r\n")[0]));
-      sock.on("error", reject);
-    });
-    assert.match(statusLine, /403/);
-  } finally {
-    await ui.close();
-  }
 });
 
 test("Real stdio MCP subprocess responds cleanly over newline-delimited JSON-RPC", async () => {
@@ -529,7 +465,7 @@ test("Real stdio MCP subprocess responds cleanly over newline-delimited JSON-RPC
   await new Promise((resolve) => child.on("close", resolve));
   const lines = out.trim().split("\n").map((l) => JSON.parse(l));
   assert.equal(lines[0].result.serverInfo.name, "symposion");
-  assert.equal(lines[1].result.tools.length, 14);
+  assert.equal(lines[1].result.tools.length, 17);
 });
 
 test("O1/O5/O8 regression: concurrent multi-process writers & kernel SQLite lock auto-releases on SIGKILL", async () => {
@@ -672,7 +608,7 @@ console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 300 
   }
 });
 
-test("Migration from legacy .agora is non-destructive, and Setup + Uninstall are idempotent with backups", () => {
+test("Migration from legacy .agora is non-destructive, and Setup + Uninstall are idempotent with backups", t => {
   const legacyDir = makeTempDir("legacy-agora-");
   const newDir = makeTempDir("new-symposion-");
   const ws = makeTempDir("setup-ws-");
@@ -708,6 +644,16 @@ test("Migration from legacy .agora is non-destructive, and Setup + Uninstall are
   assert.ok(fs.existsSync(path.join(legacyRoomDir, "room.json")), "Original .agora must remain untouched");
   assert.ok(fs.existsSync(store.markdownFile("old-room")));
   assert.equal(store.readMessages("old-room").length, 1);
+
+  // Setup still requests --version with checkAuth disabled. Keep the probes offline.
+  for (const [key, value] of Object.entries({
+    HOME: ws, USERPROFILE: ws, SYMPOSION_CODEX_BIN: process.execPath,
+    SYMPOSION_CLAUDE_BIN: process.execPath, SYMPOSION_AGY_BIN: process.execPath,
+  })) {
+    const before = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (before === undefined) delete process.env[key]; else process.env[key] = before; });
+  }
 
   // Setup + Uninstall idempotency on project .mcp.json
   const mcpPath = path.join(ws, ".mcp.json");

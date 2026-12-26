@@ -24,8 +24,10 @@ function cleanClaudeEnv(baseEnv = process.env, { pureSubscription = true } = {})
   return env;
 }
 
-export function parseClaudeStreamJson(stdout) {
+export function parseClaudeStreamJson(stdout, { terminalOnly = false } = {}) {
   let sessionId = null;
+  let sessionChanged = false;
+  let compacted = false;
   let model = null;
   let resultText = null;
   let structuredOutput = null;
@@ -44,7 +46,11 @@ export function parseClaudeStreamJson(stdout) {
     } catch {
       continue;
     }
-    if (evt.session_id) sessionId = evt.session_id;
+    if (evt.session_id) {
+      if (sessionId && sessionId !== evt.session_id) sessionChanged = true;
+      sessionId = evt.session_id;
+    }
+    if (evt.type === "system" && evt.subtype === "compact_boundary") compacted = true;
     if (evt.type === "system" && evt.subtype === "init" && evt.model) {
       model = evt.model;
     }
@@ -52,8 +58,15 @@ export function parseClaudeStreamJson(stdout) {
       rateLimit = evt;
     }
     if (evt.type === "result") {
+      // A team receipt must come from one result. Only failures and stream
+      // metadata survive a replacement, even if the last result is partial.
+      if (terminalOnly) {
+        resultText = null;
+        structuredOutput = null;
+        usage = null;
+      }
       hasResult = true;
-      isError = Boolean(evt.is_error);
+      isError = Boolean(evt.is_error) || (terminalOnly && (isError || (evt.subtype != null && evt.subtype !== "success")));
       if (evt.structured_output) {
         structuredOutput = evt.structured_output;
       }
@@ -78,6 +91,8 @@ export function parseClaudeStreamJson(stdout) {
 
   return {
     sessionId,
+    sessionChanged,
+    compacted,
     model,
     text: hasResult && !isError ? (structuredOutput ? JSON.stringify(structuredOutput) : (resultText ?? "")) : "",
     usage,
@@ -97,8 +112,11 @@ export async function runClaudeTurn({
   access = "read",
   timeoutMs = 180_000,
   pureSubscription = true,
-  allowClaudeWeb = false,
+  allowClaudeWeb = false, team = false, lean = false, frame, persistentBrief = false,
 }) {
+  const brief = persistentBrief === true;
+  if (brief && (team !== true || lean !== true || access !== "read" || pureSubscription !== true ||
+    allowClaudeWeb || frame)) throw new Error("A persistent brief requires a text-only read turn.");
   if (allowClaudeWeb === true && access !== "read") throw new Error("Claude web research requires read access.");
   const discovered = discoverClaudeBinary();
   if (!discovered) {
@@ -117,9 +135,22 @@ export async function runClaudeTurn({
   if (access === "edit") {
     args.push("--permission-mode", "auto", "--disallowedTools", "WebSearch,WebFetch");
   } else {
-    const allowed = ["Read", "Glob", "Grep"];
+    // --bare disables subscription OAuth. Safe mode retains sign-in, managed
+    // policy and normal permissions, without loading local customizations.
+    const minimal = team === true && lean === true && (!sessionId || brief) && access === "read" &&
+      pureSubscription === true && !allowClaudeWeb;
+    if (minimal) {
+      args.push("--safe-mode");
+      if (!brief) args.push("--no-session-persistence");
+      args.push("--permission-prompts", "none");
+    }
+    const textOnly = minimal && !frame?.files?.length && !frame?.inputs?.some(input => input.path);
+    const allowed = textOnly ? [] : ["Read", "Glob", "Grep"];
+    // A team worker has no use for the host MCP roster or more agents.
+    if (team) args.push("--strict-mcp-config", "--disable-slash-commands", "--tools", allowed.join(","));
     if (allowClaudeWeb === true) allowed.push("WebSearch", "WebFetch");
-    args.push("--permission-mode", "dontAsk", "--allowedTools", allowed.join(","));
+    args.push("--permission-mode", "dontAsk");
+    if (allowed.length) args.push("--allowedTools", allowed.join(","));
     // Bare web-tool grants do not extend the shell sandbox domain allowlist.
     // Do not grant Bash or editing permissions for a research invocation.
     if (allowClaudeWeb === true) args.push("--disallowedTools", "Bash,Edit,Write,NotebookEdit");
@@ -135,7 +166,7 @@ export async function runClaudeTurn({
     timeoutMs,
   });
 
-  const parsed = parseClaudeStreamJson(res.stdout);
+  const parsed = parseClaudeStreamJson(res.stdout, { terminalOnly: team });
   const combinedErr = `${parsed.errors.join("; ")} ${res.stderr}`.trim();
 
   if (res.code !== 0 || !parsed.hasResult || parsed.isError) {
@@ -170,7 +201,10 @@ export async function runClaudeTurn({
     surface: `claude-code (${discovered.source})`,
     subscriptionMode: pureSubscription ? "claude-cli (known API keys removed)" : "official-claude-login",
     binarySource: discovered.source,
-    sessionId: parsed.sessionId || sessionId,
+    // A relay must verify the session reported by this turn. Never substitute
+    // the requested ID when the client failed to confirm it.
+    sessionId: brief ? (parsed.sessionChanged ? null : parsed.sessionId) : parsed.sessionId || sessionId,
+    ...(brief && { compacted: parsed.compacted }),
     model: parsed.model || model || "claude-default",
     text: parsed.text,
     usage: parsed.usage,
@@ -187,12 +221,17 @@ function execWithStdin(bin, args, input, { cwd, env, timeoutMs }) {
     });
     let stdout = "";
     let stderr = "";
-    let timedOut = false;
+    let timeoutError, forceStop;
 
     const timer = setTimeout(() => {
-      timedOut = true;
+      timeoutError = Object.assign(new Error(`Claude CLI timed out after ${timeoutMs}ms`),
+        { code: "EXECUTION_TIMEOUT", timeoutMs });
       child.kill("SIGTERM");
-      setTimeout(() => child.kill("SIGKILL"), 3000).unref();
+      forceStop = setTimeout(() => {
+        child.kill("SIGKILL");
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }, 3000).unref();
     }, timeoutMs);
 
     child.stdout.on("data", (chunk) => {
@@ -203,18 +242,18 @@ function execWithStdin(bin, args, input, { cwd, env, timeoutMs }) {
     });
     child.on("error", (err) => {
       clearTimeout(timer);
-      reject(err);
+      reject(timeoutError ?? err);
     });
     child.on("close", (code) => {
       clearTimeout(timer);
-      if (timedOut) {
-        reject(new Error(`Claude CLI timed out after ${timeoutMs}ms`));
-        return;
-      }
+      clearTimeout(forceStop);
+      if (timeoutError) return reject(timeoutError);
       resolve({ code, stdout, stderr });
     });
 
-    child.stdin.write(input, "utf8");
-    child.stdin.end();
+    child.stdin.on("error", err => {
+      if (!timeoutError && err.code !== "EPIPE") reject(err);
+    });
+    child.stdin.end(input, "utf8");
   });
 }

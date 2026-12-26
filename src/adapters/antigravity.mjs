@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { discoverAntigravity, PAID_API_KEY_VARS } from "../discovery.mjs";
+import { scrubSecrets } from "../store.mjs";
 
 import { detectQuotaError, QuotaExhaustedError } from "./quota.mjs";
 export { detectQuotaError, QuotaExhaustedError };
@@ -24,12 +25,24 @@ function cleanAgyEnv(baseEnv = process.env, { pureSubscription = true } = {}) {
   return env;
 }
 
-export function parseAgyStreamJson(stdout) {
+export function parseAgyStreamJson(stdout, { terminalOnly = false } = {}) {
   let conversationId = null;
   let model = null;
   let resultObj = null;
   let stepText = "";
   const errors = [];
+
+  function setResult(result) {
+    resultObj = result;
+    if (result?.conversation_id) conversationId = result.conversation_id;
+    if (!terminalOnly) return;
+    // A later result replaces the payload and counters, never earlier failures.
+    if (result?.error) {
+      errors.push(typeof result.error === "string" ? result.error : JSON.stringify(result.error));
+    } else if (result?.status !== "SUCCESS") {
+      errors.push(result?.status ? `status=${result.status}` : "missing result status");
+    }
+  }
 
   for (const rawLine of String(stdout || "").split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -41,9 +54,16 @@ export function parseAgyStreamJson(stdout) {
       continue;
     }
 
-    if (evt.status && (evt.conversation_id || evt.response !== undefined || evt.structured_output !== undefined)) {
-      resultObj = evt;
-      if (evt.conversation_id) conversationId = evt.conversation_id;
+    // Untagged CLI results can lack a response, especially on failure.
+    // Status on a step, init or other progress event belongs to that event.
+    const hasPayload = evt.response !== undefined || evt.structured_output !== undefined;
+    const flatResult = evt.status && (terminalOnly
+      ? (evt.event === "result" && !evt.result) ||
+        (!evt.event && !evt.type && (hasPayload || evt.error ||
+          /^(SUCCESS|FAILED|FAILURE|ERROR|CANCELLED|CANCELED|TIMEOUT|TIMED_OUT|ABORTED)$/.test(evt.status)))
+      : evt.conversation_id || hasPayload);
+    if (flatResult) {
+      setResult(evt);
       continue;
     }
 
@@ -54,13 +74,12 @@ export function parseAgyStreamJson(stdout) {
     if (evt.event === "step_update" && evt.step_update) {
       const su = evt.step_update;
       if (su.conversation_id) conversationId = su.conversation_id;
-      if (su.step_type === "agent_response" && typeof su.text_delta === "string") {
+      if (!terminalOnly && su.step_type === "agent_response" && typeof su.text_delta === "string") {
         stepText += su.text_delta;
       }
     }
-    if (evt.event === "result" && evt.result) {
-      resultObj = evt.result;
-      if (resultObj.conversation_id) conversationId = resultObj.conversation_id;
+    if (evt.event === "result" && (terminalOnly || evt.result)) {
+      setResult(evt.result);
     }
     if (evt.event === "error" || evt.error) {
       errors.push(typeof evt.error === "string" ? evt.error : JSON.stringify(evt.error || evt));
@@ -68,8 +87,8 @@ export function parseAgyStreamJson(stdout) {
   }
 
   const status = resultObj?.status || null;
-  const ok = status === "SUCCESS";
-  if (resultObj?.error) errors.push(String(resultObj.error));
+  if (!terminalOnly && resultObj?.error) errors.push(String(resultObj.error));
+  const success = status === "SUCCESS" && !(terminalOnly && errors.length);
 
   // A step is not a turn. Do not pass off a partial step or missing counters as zero-cost.
   const rawUsage = resultObj?.usage ?? null;
@@ -85,7 +104,7 @@ export function parseAgyStreamJson(stdout) {
     : null;
 
   let text = "";
-  if (ok) {
+  if (success) {
     if (resultObj.structured_output && typeof resultObj.structured_output === "object") {
       text = JSON.stringify(resultObj.structured_output);
     } else if (typeof resultObj.response === "string" && resultObj.response.trim()) {
@@ -93,13 +112,14 @@ export function parseAgyStreamJson(stdout) {
     } else if (stepText.trim()) {
       text = stepText;
     }
+    if (terminalOnly && !text) errors.push("empty terminal response");
   }
 
   return {
     conversationId,
     model,
     status,
-    ok,
+    ok: success && (!terminalOnly || !!text),
     text,
     usage,
     errors,
@@ -133,6 +153,7 @@ export async function runAntigravityTurn({
   viaConversationService = false,
   allowG1Credits = false,
   handle = "antigravity",
+  team = false,
 }) {
   if (viaConversationService && (pureSubscription || allowG1Credits === true)) throw new Error("ConversationService lacks a CLI credit guard.");
   if (viaConversationService) {
@@ -174,16 +195,18 @@ export async function runAntigravityTurn({
   }
   if (schemaFile) args.push("--json-schema", schemaFile);
   args.push("--settings", JSON.stringify({ useG1Credits: allowG1Credits === true }));
-  const timeoutSec = Math.max(10, Math.ceil(timeoutMs / 1000));
+  // A team turn has one execution deadline. Neither a brief host wait nor
+  // an independent agy print timer can turn a partial stream into a reply.
+  const timeoutSec = team ? 0 : Math.max(10, Math.ceil(timeoutMs / 1000));
   args.push("--print-timeout", `${timeoutSec}s`);
 
   const res = await execNoStdin(agy.cli.path, args, {
     cwd: workspace || room.workspace,
     env: cleanAgyEnv(process.env, { pureSubscription }),
-    timeoutMs: timeoutMs + 5_000,
+    timeoutMs: team ? timeoutMs : Math.min(timeoutMs + 5_000, 2_147_483_647),
   });
 
-  const parsed = parseAgyStreamJson(res.stdout);
+  const parsed = parseAgyStreamJson(res.stdout, { terminalOnly: team });
   const combinedErr = `${parsed.errors.join("; ")} ${res.stderr}`.trim();
 
   const quota = detectQuotaError(combinedErr);
@@ -280,6 +303,20 @@ async function launchViaConversationService({ room, store, prompt, model, handle
   };
 }
 
+// Recover only the public identifier from complete event envelopes. Never
+// put a buffered response, step text, CLI diagnostic or prompt in a timeout.
+function timedOutConversation(stdout) {
+  for (const line of stdout.split(/\r?\n/)) {
+    if (!line.includes('"conversation_id"')) continue;
+    let event;
+    try { event = JSON.parse(line); } catch { continue; }
+    const id = event?.conversation_id ?? event?.init?.conversation_id ??
+      event?.step_update?.conversation_id ?? event?.result?.conversation_id;
+    if (typeof id === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(id) &&
+        !scrubSecrets(id).hits.length) return id;
+  }
+}
+
 function execNoStdin(bin, args, { cwd, env, timeoutMs }) {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, {
@@ -289,12 +326,17 @@ function execNoStdin(bin, args, { cwd, env, timeoutMs }) {
     });
     let stdout = "";
     let stderr = "";
-    let timedOut = false;
+    let timeoutError, forceStop;
 
     const timer = setTimeout(() => {
-      timedOut = true;
+      timeoutError = Object.assign(new Error(`Antigravity CLI (\`agy\`) timed out after ${timeoutMs}ms`),
+        { code: "EXECUTION_TIMEOUT", timeoutMs });
       child.kill("SIGTERM");
-      setTimeout(() => child.kill("SIGKILL"), 3000).unref();
+      forceStop = setTimeout(() => {
+        child.kill("SIGKILL");
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }, 3000).unref();
     }, timeoutMs);
 
     child.stdout.on("data", (chunk) => {
@@ -305,13 +347,18 @@ function execNoStdin(bin, args, { cwd, env, timeoutMs }) {
     });
     child.on("error", (err) => {
       clearTimeout(timer);
-      reject(err);
+      reject(timeoutError ?? err);
     });
     child.on("close", (code) => {
       clearTimeout(timer);
-      if (timedOut) {
-        reject(new Error(`Antigravity CLI (\`agy\`) timed out after ${timeoutMs}ms`));
-        return;
+      clearTimeout(forceStop);
+      if (timeoutError) {
+        const conversationId = timedOutConversation(stdout);
+        if (conversationId) {
+          timeoutError.conversationId = conversationId;
+          timeoutError.message += " (conversation " + conversationId + ")";
+        }
+        return reject(timeoutError);
       }
       resolve({ code, stdout, stderr });
     });

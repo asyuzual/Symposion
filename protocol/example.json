@@ -1,0 +1,1 @@
+{"v":1,"id":"profile.json","goal":"返回小舟的用户资料","task":"生成小舟的资料 JSON","checks":[[1,"status 为 200，data.name 为小舟"]]}

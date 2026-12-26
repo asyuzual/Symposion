@@ -26,9 +26,15 @@ const common = { ...options("home", "json"), help: { type: "boolean", short: "h"
 const guest = options("instruction effort access max-prompt-bytes",
   "dry-run allow-api-fallback allow-claude-via-google allow-g1-credits allow-claude-web");
 const commands = {
-  open: options("port web-origin", "hybrid"),
+  mcp: options("", "compact"),
+  meter: options("session turn rooms peers budget"),
+  replay: options("rev workspace dir","standalone"),
+  lab: options(""),
+  chat: options("workspace guest files dir"),
+  wake: options("workspace"),
   doctor: options("", "no-auth quota"),
-  setup: options("workspace client", "apply remove-legacy-agora no-auth"),
+  setup: options("workspace client", "apply remove-legacy-agora no-auth compact"),
+  "config-snippets": options("", "compact"),
   uninstall: options("workspace client", "apply include-legacy-agora"),
   migrate: options("from"),
   host: options("goal question mode workspace as handle"),
@@ -46,14 +52,13 @@ const commands = {
   resume: options("as handle"),
 };
 commands.init = commands.host;
-commands.ui = commands.open;
 
 function parseCliArgs(args) {
   // Global flags can precede the command. Reject misplaced options after parsing.
   const { values: flags, positionals, tokens } = parseArgs({
     args, options: Object.assign({}, common, ...Object.values(commands)), allowPositionals: true, tokens: true,
   });
-  const [cmd = "open", roomId, ...extra] = positionals;
+  const [cmd = "help", roomId, ...extra] = positionals;
   const seen = new Set();
   for (const { kind, name, value } of tokens) {
     if (kind !== "option") continue;
@@ -75,7 +80,7 @@ function parseCliArgs(args) {
       flags[key] = positive(flags[key], key, key === "timeout" ? 2147483 : undefined);
     }
   }
-  if (["setup", "uninstall", "doctor", "open", "ui", "mcp"].includes(cmd) && positionals.length > 1)
+  if (["setup", "uninstall", "doctor", "mcp"].includes(cmd) && positionals.length > 1)
     throw new Error(cmd + " takes no positional arguments.");
   if (flags.client) checkClients(flags.client);
   return { positionals, flags };
@@ -96,7 +101,7 @@ function printOut(data, asJson, humanPrinter) {
 }
 
 export async function runCli(argv) {
-  const agentCommands = ["ask", "describe", "--version", "-v"];
+  const agentCommands = ["ask", "team", "describe", "--version", "-v"];
   if (argv[0] === "--json" && agentCommands.includes(argv[1]))
     return runAgentCommand([argv[1], "--json", ...argv.slice(2)]);
   if (agentCommands.includes(argv[0])) return runAgentCommand(argv);
@@ -108,12 +113,15 @@ export async function runCli(argv) {
     console.error("Error: " + err.message);
     return 2;
   }
-  // Zero-friction default: running `symposion` with no args opens the local Salon UI
   if (!positionals.length && flags.json && !flags.help) {
     console.log(JSON.stringify({ ok: false, error: { message: "Specify the command first. Try describe --json." } }));
     return 2;
   }
-  const cmd = flags.help ? "help" : positionals[0] || "open";
+  const cmd = positionals[0];
+  if (flags.help || !cmd || cmd === "help") {
+    printHelp();
+    return 0;
+  }
   const asJson = Boolean(flags.json);
   const baseDir = flags.home ? path.resolve(String(flags.home)) : defaultBaseDir();
   const store = new SymposionStore(baseDir);
@@ -132,12 +140,51 @@ export async function runCli(argv) {
 
   try {
     switch (cmd) {
-      case "help":
-      case "--help":
-      case "-h":
-        printHelp();
+      case "replay": {
+        if (positionals.length!==2 || !flags.rev) throw new Error("Use replay NAME --rev REV [--dir DATASET].");
+        const {replay}=await import("./lab.mjs");
+        const answer=replay(store,{workspace:flags.workspace??process.cwd(),method:positionals[1],
+          rev:flags.rev,dir:flags.dir,standalone:flags.standalone});
+        console.log(JSON.stringify(answer));
+        return answer.status==="paused"?1:0;
+      }
+      case "meter": {
+        if (positionals.length!==1 || !flags.session) throw new Error("Use meter --session FILE [--turn ID] [--budget TOKENS].");
+        const {sessionMeter,meter}=await import("./meter.mjs");
+        const current=await sessionMeter(flags.session,flags.turn,flags.budget===undefined?undefined:Number(flags.budget));
+        if (flags.rooms || flags.peers) {
+          const paths=[flags.session,...(flags.peers?.split(",")??[])];
+          const ids=paths.map(f=>{const st=fs.statSync(f);return st.dev+":"+st.ino;});
+          if(new Set(ids).size!==ids.length) throw new Error("Duplicate usage file.");
+          const peers=[];
+          for (const file of paths.slice(1)) peers.push((await sessionMeter(file)).host);
+          const ledger=meter(store,{host:current.host,rooms:flags.rooms?.split(",")??[],peers});
+          console.log(JSON.stringify({...current,peers,ledger}));
+        } else console.log(JSON.stringify(current));
         return 0;
-
+      }
+      case "chat": {
+        const {runChat}=await import("./chat-cli.mjs");
+        return await runChat(store,flags,positionals.slice(1));
+      }
+      case "wake": {
+        if(positionals.length>2)throw Error("Use wake [NAME] --workspace DIR");
+        const {memoryCall}=await import("./lab.mjs");
+        console.log(JSON.stringify(memoryCall(store,flags.workspace??process.cwd(),"resume",positionals[1],{action:"resume"})));
+        return 0;
+      }
+      case "lab": {
+        if (positionals.length!==2) throw new Error("Use lab REQUEST.json or lab - for stdin.");
+        let args;
+        try { args=JSON.parse(fs.readFileSync(positionals[1]==="-"?0:positionals[1],"utf8")); }
+        catch { throw new Error("Provide a readable JSON lab request."); }
+        const {routeAuto,autoTool}=await import("./adaptive.mjs");
+        const {checkArguments}=await import("./arguments.mjs");
+        checkArguments(args,autoTool.inputSchema);
+        if (!args.lab) throw new Error("Expected lab request.");
+        console.log(JSON.stringify(routeAuto(store,args).direct));
+        return 0;
+      }
       case "adapters": {
         printOut(listAdapters(), asJson, rows => console.table(rows));
         return 0;
@@ -191,6 +238,7 @@ export async function runCli(argv) {
       case "setup": {
         const result = runSetup({
           binPath: BIN_PATH,
+          compact: flags.compact === true,
           baseDir,
           workspace: flags.workspace || process.cwd(),
           client: flags.client || "all",
@@ -631,34 +679,14 @@ export async function runCli(argv) {
 
       case "mcp": {
         const { startStdioMcpServer } = await import("./mcp-server.mjs");
-        await startStdioMcpServer({ baseDir });
-        return 0;
-      }
-
-      case "open":
-      case "ui": {
-        const { createUiServer } = await import("./ui-server.mjs");
-        const port = flags.port ? Number.parseInt(String(flags.port), 10) : 4321;
-        if (flags["web-origin"] && flags.hybrid !== true) throw new Error("--web-origin requires --hybrid");
-        if (flags.hybrid === true && port !== 4321) throw new Error("Hybrid requires port 4321");
-        const ui = createUiServer({ baseDir, port, hybrid: flags.hybrid === true, webOrigin: flags["web-origin"] || undefined });
-        const info = await ui.listen();
-        console.log(`\n  Symposion — Save a seat for Socrates.`);
-        console.log(`  Salon UI:      ${info.url} (loopback only)`);
-        if (flags.hybrid === true) console.log(`  Pairing:       ${info.url}/pair`);
-        console.log(`  Banquet Store: ${baseDir}\n`);
-        console.log(`  Press Ctrl+C to close the salon.`);
-        await new Promise((resolve) => {
-          process.on("SIGINT", () => ui.close().finally(resolve));
-          process.on("SIGTERM", () => ui.close().finally(resolve));
-        });
+        await startStdioMcpServer({ baseDir, compact:flags.compact });
         return 0;
       }
 
       case "config-snippets": {
         const mcpEntry = {
           command: process.execPath,
-          args: [BIN_PATH, "mcp", "--home", baseDir],
+          args: [BIN_PATH, "mcp", ...(flags.compact ? ["--compact"] : []), "--home", baseDir],
         };
         const snippets = {
           antigravity: { path: "~/.gemini/config/mcp_config.json", config: { mcpServers: { symposion: mcpEntry } } },
@@ -693,7 +721,7 @@ export async function runCli(argv) {
 
 function printHelp() {
   console.log(`Symposion — Save a seat for Socrates.
-An open-source collaboration space for the AI agents you already use.
+Coordinate AI agents from the command line or through stdio MCP.
 
 Usage: symposion [command] [options]
 
@@ -701,13 +729,15 @@ For agents:
   describe --json                          Inspect commands, outputs and available adapters offline
   ask --goal "..." --guests codex,claude   Preview independent reviews. Add --run to create a room and call clients
   ask --help                               Input, workspace, JSON and quota options
+  team --plan plan.json                    Preview a parallel task plan. Add --run to execute
+  team --help                              Dependencies, budgets, outputs and retries
   --version                                Show package version
 
 Getting Started:
-  open | ui [--port 4321] [--home DIR] [--hybrid] [--web-origin ORIGIN]     Open the local Editorial Web Salon (default when no command given)
-  adapters [--json]                       List supported runtimes and capabilities without running clients
+  --help, -h                               Show this help (default with no command)
+  adapters [--json]                        List supported runtimes and capabilities without running clients
   doctor [--quota] [--json]                Inspect local Desktop Apps, CLIs, auth, pure-subscription safety & quota
-  setup [--apply] [--client all|...]       Auto-configure MCP for Antigravity, Claude Desktop, and Codex (with backups)
+  setup [--apply] [--compact] [--client ...]       Auto-configure MCP for Antigravity, Claude Desktop, and Codex (with backups)
   uninstall [--apply]                      Cleanly remove Symposion MCP entries (preserves local history)
   migrate [--from DIR]                     Non-destructively copy legacy .agora rooms into Symposion
 
@@ -733,7 +763,12 @@ Banquets & Deliberation:
   resume <id> [--as HANDLE]                Resume after subscription quota resets
 
 Integrations:
-  mcp [--home DIR]                         Run zero-dependency stdio MCP server
-  config-snippets                          Print manual MCP snippets for Antigravity, Claude Desktop & Codex
+  replay NAME --rev REV [--standalone]     Reuse a pinned local method, --dir selects the dataset
+  lab REQUEST.json                         Compute, qualify, inspect or run local methods, or read a cost ledger
+  chat [TEXT] --workspace DIR              中文对话入口，先在本地处理。/帮助 查看命令
+  wake [NAME] --workspace DIR              Recover local work without launching clients
+  meter --session FILE [--turn ID] [--budget TOKENS]         Read only usage counters from an explicit host JSONL log
+  mcp [--home DIR] [--compact]             Stdio MCP. Use --compact for on-demand tool schemas
+  config-snippets [--compact]              Print manual MCP snippets for Antigravity, Claude Desktop & Codex
 `);
 }

@@ -43,5 +43,5 @@ store.concludeRoom(id,{summary:"Keep the photo while any post uses it. The owner
 console.log("Open question            Should editors have an undo window?");
 console.log("\nScripted guests · no model calls · no changes to your usual rooms");
 console.log("Read the review in " + store.markdownFile(id));
-console.log("Optional Salon command (from the project root):");
-console.log("node bin/symposion.mjs open --port 4322 --home " + JSON.stringify(home));
+console.log("From the project root, inspect the room with");
+console.log("node bin/symposion.mjs read " + id + " --home " + JSON.stringify(home));

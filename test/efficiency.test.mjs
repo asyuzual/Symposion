@@ -10,7 +10,6 @@ import { summonIntoRoom, runBlindRound, runRelay, normalizeTurnUsage } from "../
 import { parseAgyStreamJson } from "../src/adapters/antigravity.mjs";
 import { roomUsage } from "../src/usage.mjs";
 import { createMcpHandler } from "../src/mcp-server.mjs";
-import { createUiServer } from "../src/ui-server.mjs";
 import { CODEX_AUTO_APPROVE_TOOLS } from "../src/setup.mjs";
 
 const bin = fileURLToPath(new URL("../bin/symposion.mjs", import.meta.url));
@@ -211,51 +210,38 @@ test("overlapping calls to one guest cannot spend twice",async t=>{
   assert.equal(log().length,1);
 });
 
-test("MCP and Salon preview, route controls, usage and origin checks",async t=>{
+test("MCP previews strip keys, reject billing and web opt-ins, and expose usage only after a turn", async t => {
   const {root,id,log}=fixture(t);
-  assert.ok(!CODEX_AUTO_APPROVE_TOOLS.includes("symposion_summon"));
   const {handleRequest}=createMcpHandler({baseDir:root});
-  const m=await handleRequest({id:1,jsonrpc:"2.0",method:"tools/call",params:{name:"symposion_summon",arguments:{room_id:id,runtime:"claude",dry_run:true}}});
-  assert.equal(JSON.parse(m.result.content[0].text).mode,"preview");
-  const server=createUiServer({baseDir:root,port:0});
-  const {url}=await server.listen();
-  t.after(()=>server.close());
-  const base=url+"/api/rooms/"+id;
-  const post=(body,origin=url)=>fetch(base+"/summon",{method:"POST",headers:{"Content-Type":"application/json",Origin:origin},body:JSON.stringify(body)});
-  for (const [path, body] of [
-    [base+"/blind", {guests:["claude"],dry_run:true}],
-    [base+"/blind", {guests:["claude"],dryRun:"true"}],
-    [url+"/api/setup", {client:"claude-code",workspace:root,apply:"false"}],
+  let requestId=0;
+  const call=async (name,fields={}) => {
+    const {result}=await handleRequest({id:++requestId,jsonrpc:"2.0",method:"tools/call",
+      params:{name,arguments:{room_id:id,...fields}}});
+    return result;
+  };
+  for (const [name, invite] of [
+    ["symposion_summon", {runtime:"claude"}],
+    ["symposion_blind_round", {guests:["claude","antigravity"]}],
   ]) {
-    const response=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json",Origin:url},body:JSON.stringify(body)});
-    assert.equal(response.status,400);
+    assert.ok(!CODEX_AUTO_APPROVE_TOOLS.includes(name));
+    const args={...invite,dry_run:true};
+    const result=await call(name,args);
+    assert.equal(result.isError,false);
+    const preview=JSON.parse(result.content[0].text);
+    const plans=preview.results ?? [preview];
+    assert.equal(plans.length,invite.guests?.length ?? 1);
+    assert.ok(plans.every(plan=>plan.mode==="preview" && plan.stripKeys===true));
+    assert.equal(plans[0].claudeWebAccess,"not requested");
+    if (invite.guests) assert.equal(plans[1].googleCreditGuard,"useG1Credits=false requested");
+    for (const key of ["allowG1Credits","allow_g1_credits","allowClaudeWeb","allow_claude_web"])
+      assert.equal((await call(name,{...args,[key]:true})).isError,true,key);
   }
-  assert.ok(!fs.existsSync(path.join(root,".mcp.json")));
-  assert.equal((await post({runtime:"claude"},"https://example.org")).status,403);
-  assert.equal((await post({runtime:"antigravity",model:"claude-opus"})).status,400);
-  for (const fields of [{pureSubscription:false}, {dry_run:true}, {dryRun:"true"}, {allowG1Credits:"true"}, {allowClaudeWeb:"true"}])
-    assert.equal((await post({runtime:"claude", ...fields})).status,400);
-  assert.equal((await (await post({runtime:"claude",dryRun:true,model:null,effort:null})).json()).stripKeys,true);
-  for(const value of [undefined,false,true]){
-    const plan=await (await post({runtime:"antigravity",dryRun:true,allowG1Credits:value})).json();
-    assert.equal(plan.googleCreditGuard,`useG1Credits=${value===true} requested`);
-    assert.equal(plan.stripKeys,true);
-  }
-  const blind=await (await fetch(base+"/blind",{method:"POST",headers:{"Content-Type":"application/json",Origin:url},body:JSON.stringify({guests:["antigravity"],dryRun:true,allowG1Credits:true})})).json();
-  assert.equal(blind.results[0].googleCreditGuard,"useG1Credits=true requested");
-  const agent=await handleRequest({id:2,jsonrpc:"2.0",method:"tools/call",params:{name:"symposion_summon",arguments:{room_id:id,runtime:"antigravity",dry_run:true,allowG1Credits:true,allow_g1_credits:true}}});
-  assert.equal(agent.result.isError,true);
-  for(const value of [undefined,false,true]){
-    const plan=await (await post({runtime:"claude",dryRun:true,allowClaudeWeb:value})).json();
-    assert.equal(plan.claudeWebAccess,value===true?"WebSearch/WebFetch requested":"not requested");
-  }
-  const webBlind=await (await fetch(base+"/blind",{method:"POST",headers:{"Content-Type":"application/json",Origin:url},body:JSON.stringify({guests:["claude"],dryRun:true,allowClaudeWeb:true})})).json();
-  assert.equal(webBlind.results[0].claudeWebAccess,"WebSearch/WebFetch requested");
-  const webAgent=await handleRequest({id:3,jsonrpc:"2.0",method:"tools/call",params:{name:"symposion_summon",arguments:{room_id:id,runtime:"claude",dry_run:true,allowClaudeWeb:true,allow_claude_web:true}}});
-  assert.equal(webAgent.result.isError,true);
+  const routes=async()=>JSON.parse((await call("symposion_status")).content[0].text).usage.routes;
   assert.equal(log().length,0);
-  assert.equal((await post({runtime:"claude"})).status,200);
-  assert.equal((await (await fetch(base)).json()).usage.routes[0].provider,"Anthropic");
+  assert.deepEqual(await routes(),[]);
+  assert.equal((await call("symposion_summon",{runtime:"claude",dry_run:false})).isError,false);
+  assert.equal(log().length,1);
+  assert.equal((await routes())[0].provider,"Anthropic");
 });
 
 test("step-only telemetry and reset counters cannot masquerade as turn totals",()=>{
@@ -263,81 +249,6 @@ test("step-only telemetry and reset counters cannot masquerade as turn totals",(
   assert.equal(parseAgyStreamJson(stream).usage,null);
   const prior={threadCumulativeUsage:{sessionId:"a",inputTokens:500}};
   assert.equal(normalizeTurnUsage({usageScope:"thread_cumulative",sessionId:"a",usage:{inputTokens:1}},prior,true),null);
-});
-
-test("Salon event handlers respect an empty selection and a declined Google route", async t=>{
-  const {renderSalonHtml}=await import("../src/ui-page.mjs");
-  const html=renderSalonHtml();
-  const js=html.match(/<script>([\s\S]*?)<\/script>/)[1];
-  const elements = new Map();
-  const seat = { dataset:{guest:"codex"},classList:{toggle(){}},setAttribute(){},addEventListener(type,fn){this[type]=fn;} };
-  const get=id=>{
-    assert.ok(html.includes('id="'+id+'"'),"missing #"+id);
-    if(!elements.has(id)) elements.set(id,{style:{},value:"",hidden:true,focus(){},setAttribute(){},classList:{add(){},remove(){},toggle(){}},
-      addEventListener(type,fn){this[type]=fn;},
-      querySelectorAll(){return id==="guestGrid"?[seat]:[];}});
-    return elements.get(id);
-  };
-  const document={documentElement:{dataset:{}},getElementById:get,querySelector:()=>null,querySelectorAll:()=>[],addEventListener(){}};
-  const {id,store}=fixture(t);
-  const paths=[];
-  const fetch=async (p,opts)=>{
-    paths.push([p,opts.method]);
-    const data=p==="/api/doctor"?{runtimes:{codex:{canSummon:true}}}:
-      p==="/api/models"?{models:JSON.parse(opts.body).runtime==="antigravity"?[{id:"gemini-4-neon-high",label:"Gemini 4 Neon (High)"}]:[{id:"codex-model",label:"Codex model"}],note:"Client catalog"}:
-      {room:store.roomSummary(store.loadRoom(id)),messages:[],matchingPrecedents:[],usage:roomUsage(store,id)};
-    return {ok:true,json:async()=>data};
-  };
-  let confirmed=0;
-  get("optBlindStart").checked=true;
-  const run=new Function("document","fetch","EventSource","confirm","matchMedia",js);
-  run(document,fetch,class {addEventListener(){}},()=>{confirmed++;return false;},()=>({matches:false}));
-  await new Promise(r=>setImmediate(r));
-  assert.match(get("seatCost").textContent,/No calls/);
-  seat.click();
-  assert.match(get("seatCost").textContent,/1 CLI guest/);
-  seat.click();
-  assert.match(get("seatCost").textContent,/No calls/);
-  get("newGoal").value="Review";
-  await get("btnTakeSeat").click();
-  assert.equal(get("welcomeStatus").textContent,"");
-  assert.match(get("routeTotals").innerHTML,/Credits unknown/);
-  get("invRuntime").value="antigravity";
-  get("invRuntime").change();
-  await new Promise(r=>setImmediate(r));
-  assert.match(get("invModelSelect").innerHTML,/gemini-4-neon-high/);
-  get("invModelSelect").value="gemini-4-neon-high";
-  get("invModelSelect").change();
-  assert.equal(get("invModel").value,"gemini-4-neon-high");
-  assert.equal(get("invModel").hidden,true);
-  get("invModelSelect").value="__custom";
-  get("invModelSelect").change();
-  assert.equal(get("invModel").hidden,false);
-  get("invModel").value="claude-sonnet";
-  assert.match(get("invRoute").textContent,/Google quota/);
-  await get("btnConfirmInvite").click();
-  assert.equal(confirmed,1);
-  get("invModel").value="";
-  get("invCredits").checked=true;
-  await get("btnConfirmInvite").click();
-  assert.equal(confirmed,2);
-  get("invRuntime").value="codex";
-  get("invRuntime").change();
-  assert.equal(get("invCredits").checked,false);
-  await new Promise(r=>setImmediate(r));
-  assert.match(get("invModelSelect").innerHTML,/codex-model/);
-  assert.doesNotMatch(get("invModelSelect").innerHTML,/gemini-4-neon-high/);
-  assert.equal(get("invModel").value,"");
-  get("invRuntime").value="claude";
-  get("invRuntime").change();
-  assert.equal(get("invClaudeWebRow").hidden,false);
-  get("invClaudeWeb").checked=true;
-  await get("btnConfirmInvite").click();
-  assert.equal(confirmed,3);
-  get("invRuntime").value="codex";
-  get("invRuntime").change();
-  assert.equal(get("invClaudeWeb").checked,false);
-  assert.ok(!paths.some(([p])=>/\/(blind|summon)$/.test(p)));
 });
 
 test("v0.2 delivery receipt avoids replaying a whole room after upgrade",async t=>{
@@ -366,43 +277,4 @@ test("two-page backlog never acknowledges a hidden peer message",async t=>{
   assert.equal(second.deltaCount,1);
   assert.match(log()[1].prompt,/ITEM-201/);
   assert.doesNotMatch(log()[0].prompt,/ITEM-201/);
-});
-
-test("Salon keeps drafts and intent separate across rooms and ignores stale room responses", async () => {
-  const {renderSalonHtml}=await import("../src/ui-page.mjs");
-  const html=renderSalonHtml({baseDir:'a"b'});
-  assert.match(html,/title="a&quot;b"/);
-  const script=html.split('<script>')[1].split('</script>')[0];
-  const elements = new Map();
-  const get = id => {
-    if (!elements.has(id)) elements.set(id,{style:{},value:"",hidden:true,focus(){},setAttribute(){},classList:{add(){},remove(){},toggle(){}},
-      addEventListener(type, fn){this[type]=fn;},querySelectorAll(){return [];}});
-    return elements.get(id);
-  };
-  const document={documentElement:{dataset:{}},getElementById:get,querySelector:()=>null,querySelectorAll:()=>[],addEventListener(){}};
-  let release;
-  const wait = new Promise(done=>release=done);
-  const fetch = async path=>{
-    const id=path.split("/").at(-1);
-    if (id==="slow") await wait;
-    return {ok:true,json:async()=>({room:{id,goal:id,mode:"review",status:"open",seq:0},messages:[],matchingPrecedents:[]})};
-  };
-  const app=new Function("document","fetch","EventSource","matchMedia",script+"\nreturn {openBanquet,showWelcome,state}")(document,fetch,class {addEventListener(){}},()=>({matches:false}));
-  await app.openBanquet("one");
-  get("humanBody").value="Private draft";
-  app.state.activeIntent="critique";
-  const pending=app.openBanquet("slow");
-  await app.openBanquet("two");
-  release();
-  await pending;
-  assert.equal(get("folioGoal").textContent,"two");
-  assert.equal(get("humanBody").value,"");
-  assert.equal(app.state.activeIntent,"proposal");
-  get("humanBody").value="Another draft";
-  app.showWelcome();
-  await app.openBanquet("one");
-  assert.equal(get("humanBody").value,"Private draft");
-  assert.equal(app.state.activeIntent,"critique");
-  await app.openBanquet("two");
-  assert.equal(get("humanBody").value,"Another draft");
 });

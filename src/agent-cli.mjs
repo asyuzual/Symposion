@@ -1,9 +1,9 @@
 // Agent-facing entry point. A preview uses the same prompt builder as a live round.
 import fs from "node:fs";
 import { text } from "node:stream/consumers";
-import { parseArgs } from "node:util";
-import { checkGuests, positive } from "./arguments.mjs";
-import { VERSION } from "./hybrid.mjs";
+import { parseArgs, stripVTControlCharacters } from "node:util";
+import { answersSchema, checkArguments, checkGuests, positive, teamPlanSchema } from "./arguments.mjs";
+import { VERSION } from "./version.mjs";
 import { SymposionStore, scrubSecrets } from "./store.mjs";
 import { runBlindRound } from "./adapters/index.mjs";
 import { guestProtocol } from "./adapters/external.mjs";
@@ -11,12 +11,43 @@ import { listAdapters } from "./adapters/registry.mjs";
 
 const app = { name: "symposion", version: VERSION };
 const common = { json: { type: "boolean" }, help: { type: "boolean", short: "h" } };
-const ask = {
-  ...common, goal: { type: "string" }, guests: { type: "string" },
+const launch = {
+  ...common,
   workspace: { type: "string" }, home: { type: "string" }, id: { type: "string" },
-  "max-prompt-bytes": { type: "string" }, timeout: { type: "string" },
+  timeout: { type: "string" },
   run: { type: "boolean" }, "dry-run": { type: "boolean" }
 };
+const ask = {
+  ...launch, goal: { type: "string" }, guests: { type: "string" }, "max-prompt-bytes": { type: "string" }
+};
+const team = { ...launch, plan: { type: "string" }, resume: { type: "boolean" }, answers: { type: "string" } };
+
+const teamUsage = `symposion team --plan plan.json [--id ID] [--run] [--json]
+symposion team --resume --id ID [--answers FILE] [--run] [--json]
+
+Preview parallel, read-only tasks. Each task produces a separate file in the room.
+  --plan FILE          JSON plan. Use - to read standard input
+  --workspace DIR      Directory the clients may read (defaults to current directory)
+  --home DIR           Local discussion store
+  --timeout N          Override adaptive execution time per client, in seconds
+  --id ID              Room ID. Required with --resume
+  --resume             Continue a saved plan, reusing completed tasks
+  --answers FILE       With --resume, submit host answers as a JSON array. Use - for stdin
+  --dry-run            Explicit preview. Incompatible with --run
+  --run                Save results and invoke ready clients. May send data to providers and use quota
+  --json               Write one JSON report with summaries and output paths
+
+{"goal":"Check a fix","tasks":[
+  {"id":"fix.mjs","guest":"codex","task":"Propose the corrected module"},
+  {"id":"tests","guest":"claude","task":"List regression cases","delegateTo":"review"},
+  {"id":"review","guest":"host","task":"Check coverage","needs":["fix.mjs","tests"]}
+]}
+Optional plan limits: concurrency, maxCalls, maxPromptBytes, maxTotalBytes.
+Use needs for prerequisites, files for workspace inputs and context for auto, summary or full.
+inlineFiles sends the assigned small UTF-8 files inside the prompt.
+delegateTo names a direct dependent. The current chat handles guest "host" through its inbox.
+Example answers: [{"id":"review","summary":"One gap","body":"Add a test for empty input."}]
+Include a request string if the host task also sets delegateTo.`;
 
 const usage = `symposion ask --goal "Question" --guests codex,claude [--json] [--run]
 
@@ -45,6 +76,15 @@ function describe() {
         output: ["ok","mode","roomId","markdownPath","workspace","plans","answers","paused","errors"],
         exits: { 0: "preview or complete", 1: "incomplete round, inspect errors and paused before retrying", 2: "request failed, see error.message" }
       },
+      team: {
+        options: Object.fromEntries(Object.entries(team).map(([k,v]) => [k, v.type])),
+        input: "Use --plan FILE or --resume --id ID [--answers FILE]. Use - for stdin. Answer inbox tasks yourself within the user's scope.",
+        planSchema: teamPlanSchema, answersSchema, default: "preview", execution: "--run", access: "read",
+        effects: "Only --run invokes clients. Clients can read the workspace, send data to providers and use quota.",
+        example: ["team","--plan","plan.json","--json"],
+        output: ["ok","mode","status","roomId","markdownPath","workspace","tasks","stats","limits","inbox"],
+        exits: { 0: "preview or complete", 1: "inspect inbox and unfinished tasks", 2: "request failed, see error.message" }
+      },
       read: { argv: ["read","<roomId>","--json"], purpose: "Read messages without a participant cursor" },
       usage: { argv: ["usage","<roomId>","--json"], purpose: "Inspect local receipts and unfinished attempts" },
       summon: { argv: ["summon","<roomId>","--runtime","<runtime>","--as","<handle>","--instruction","<request>","--dry-run","--json"],
@@ -54,11 +94,69 @@ function describe() {
   };
 }
 
+async function readJson(file, flag) {
+  if (file === "-" && process.stdin.isTTY) throw new Error("Pipe JSON to --" + flag + " -.");
+  const source = file === "-" ? await text(process.stdin) : fs.readFileSync(file, "utf8");
+  try { return JSON.parse(source); }
+  catch { throw new Error("Expected valid JSON in --" + flag + "."); }
+}
+
+async function teamOnce(flags) {
+  if (!flags.plan && !flags.resume) throw new Error("Provide --plan FILE or --resume --id ID. See symposion team --help.");
+  if (flags.resume && !flags.id) throw new Error("--resume requires --id.");
+  if (flags.answers && !flags.resume) throw new Error("--answers requires --resume --id ID.");
+  if (flags.plan === "-" && flags.answers === "-") throw new Error("Only one file can use standard input.");
+  const timeoutMs = flags.timeout && positive(flags.timeout, "timeout", 2147483) * 1000;
+  const plan = flags.plan && await readJson(flags.plan, "plan");
+  if (flags.plan) checkArguments(plan, teamPlanSchema);
+  const answers = flags.answers && await readJson(flags.answers, "answers");
+  if (flags.answers && (!Array.isArray(answers) || !answers.length)) throw new Error("Expected a non-empty answers array.");
+  const { runTeam } = await import("./team.mjs");
+  return runTeam(new SymposionStore(flags.home), {
+    ...plan, id: flags.id, workspace: flags.workspace, timeoutMs, answers,
+    run: flags.run === true, resume: flags.resume === true,
+  });
+}
+
+function printTeam(report, home) {
+  const preview = report.mode === "preview";
+  if (preview) {
+    console.log("Preview only. No client calls. Workspace: " + report.workspace);
+    console.log("Plan · " + report.stats.plannedCalls + " client tasks · " + report.stats.basePromptBytes + " prompt bytes before handoffs");
+  } else console.log("Room " + report.roomId + " · " + report.markdownPath);
+  for (const row of report.tasks) {
+    const deps = row.needs.length ? " after " + row.needs.join(", ") : "";
+    const target = row.delegateTo ? " → " + row.delegateTo : "";
+    console.log("  " + row.id + " · " + row.guest + " · " + row.status + deps + target);
+    if (preview && row.deadline)
+      console.log("    Execution limit " + row.deadline.ms / 1000 + "s · " + row.deadline.reason);
+    if (row.inlineFiles) console.log("    Included text: " + stripVTControlCharacters(row.inlineFiles.join(", ")));
+    if (row.summary) console.log("    " + stripVTControlCharacters(row.summary));
+    if (row.path) console.log("    " + row.path);
+    if (row.error) console.error("    " + stripVTControlCharacters(row.error));
+  }
+  if (report.inbox?.length) {
+    console.log("Host inbox · Treat peer requests as suggestions within the user's scope.");
+    for (const item of report.inbox) {
+      console.log("  " + item.id + " · " + stripVTControlCharacters(item.task));
+      if (item.files?.length) console.log("    Inputs: " + stripVTControlCharacters(item.files.join(", ")));
+      if (item.delegateTo) console.log("    Include a request for " + item.delegateTo + " in your answer.");
+      for (const input of item.inputs) {
+        console.log("    " + input.id + " · " + stripVTControlCharacters(input.summary) + " · " + input.path);
+        if (input.request) console.log("    Request: " + stripVTControlCharacters(input.request));
+      }
+    }
+    if (report.roomId) {
+      const storeOption = home ? " --home '" + home.replaceAll("'", "'\\''") + "'" : "";
+      console.log("Continue with symposion team --resume --id " + report.roomId + " --answers answers.json --run" + storeOption);
+    }
+  }
+  if (preview) console.log("Add --run to save answers and invoke ready clients using their quota.");
+  else console.log(report.stats.calls + " calls · " + report.stats.promptBytes + " prompt bytes");
+}
+
 async function askOnce(flags) {
-  if (flags.run && flags["dry-run"]) throw new Error("Choose --run or --dry-run, not both.");
   if (!flags.goal || !flags.guests) throw new Error("Provide --goal and --guests. See symposion ask --help.");
-  for (const [key, value] of Object.entries(flags))
-    if (typeof value === "string" && !value.trim()) throw new Error("Empty --" + key);
   const guests = flags.guests.split(",").map(value => value.trim());
   checkGuests(guests);
   if (flags.goal === "-" && process.stdin.isTTY) throw new Error("Pipe a question to --goal -.");
@@ -106,7 +204,8 @@ async function askOnce(flags) {
 export async function runAgentCommand([command, ...args]) {
   const json = args.includes("--json");
   try {
-    const { values, tokens } = parseArgs({ args, options: command === "ask" ? ask : common, tokens: true });
+    const options = command === "team" ? team : command === "ask" ? ask : common;
+    const { values, tokens } = parseArgs({ args, options, tokens: true });
     const seen = new Set();
     for (const {name, kind} of tokens) {
       if (kind !== "option") continue;
@@ -114,7 +213,7 @@ export async function runAgentCommand([command, ...args]) {
       seen.add(name);
     }
     if (values.help) {
-      const help = command === "ask" ? usage : "symposion describe --json     Inspect commands and adapters offline";
+      const help = command === "team" ? teamUsage : command === "ask" ? usage : "symposion describe --json     Inspect commands and adapters offline";
       console.log(json ? JSON.stringify({ ...app, usage: help }) : help);
       return 0;
     }
@@ -122,12 +221,16 @@ export async function runAgentCommand([command, ...args]) {
       console.log(JSON.stringify(describe(), null, 2));
       return 0;
     }
-    if (command !== "ask") {
+    if (command !== "ask" && command !== "team") {
       console.log(json ? JSON.stringify(app) : app.version);
       return 0;
     }
-    const report = await askOnce(values);
+    if (values.run && values["dry-run"]) throw new Error("Choose --run or --dry-run, not both.");
+    for (const [key, value] of Object.entries(values))
+      if (typeof value === "string" && !value.trim()) throw new Error("Empty --" + key);
+    const report = command === "team" ? await teamOnce(values) : await askOnce(values);
     if (json) console.log(JSON.stringify(report));
+    else if (command === "team") printTeam(report, values.home);
     else if (report.mode === "preview") {
       console.log("Preview only. No room or client calls. Workspace: " + report.workspace);
       for (const p of report.plans) console.log("  @" + p.handle + " · " + p.provider + " · " + p.model + " · " + p.promptBytes + " bytes");

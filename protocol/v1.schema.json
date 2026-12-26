@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Symposion v1 stdio frame",
+  "oneOf": [
+    { "$ref": "#/$defs/request" },
+    { "$ref": "#/$defs/reply" },
+    { "$ref": "#/$defs/error" }
+  ],
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S" },
+    "id": {
+      "type": "string", "maxLength": 64,
+      "pattern": "^[a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9_-])?$"
+    },
+    "file": {
+      "$ref": "#/$defs/text",
+      "description": "A relative path to a file inside the workspace. The host checks containment.",
+      "not": { "pattern": "^/|[\\u0000\\r\\n]|(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$)" }
+    },
+    "source": {
+      "type": "object", "additionalProperties": false,
+      "required": ["file", "text"],
+      "properties": {
+        "file": { "$ref": "#/$defs/file" },
+        "text": { "type": "string" }
+      }
+    },
+    "check": {
+      "type": "array", "minItems": 2, "maxItems": 2,
+      "prefixItems": [
+        { "type": "integer", "minimum": 1, "maximum": 24 },
+        { "$ref": "#/$defs/text", "maxLength": 320, "not": { "pattern": "\\u0000" } }
+      ]
+    },
+    "gap": { "$ref": "#/$defs/text", "maxLength": 1024 },
+    "ask": { "$ref": "#/$defs/text", "maxLength": 399 },
+    "input": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "body": { "$ref": "#/$defs/text" },
+        "summary": { "$ref": "#/$defs/text", "maxLength": 240 },
+        "path": { "$ref": "#/$defs/text" },
+        "gap": { "$ref": "#/$defs/gap" },
+        "request": { "$ref": "#/$defs/ask" }
+      },
+      "dependentRequired": { "summary": ["path"], "path": ["summary"] },
+      "oneOf": [{ "required": ["body"] }, { "required": ["summary", "path"] }]
+    },
+    "request": {
+      "type": "object", "additionalProperties": false,
+      "required": ["v", "id", "goal", "task", "checks"],
+      "properties": {
+        "v": { "const": 1 },
+        "id": { "$ref": "#/$defs/id" },
+        "goal": { "$ref": "#/$defs/text" },
+        "task": { "$ref": "#/$defs/text" },
+        "checks": {
+          "type": "array", "items": { "$ref": "#/$defs/check" },
+          "minItems": 1, "maxItems": 24, "uniqueItems": true
+        },
+        "to": { "$ref": "#/$defs/id", "description": "One preselected downstream task ID." },
+        "files": {
+          "type": "array", "items": { "$ref": "#/$defs/file" }, "minItems": 1, "uniqueItems": true
+        },
+        "sources": {
+          "type": "array", "items": { "$ref": "#/$defs/source" }, "minItems": 1, "uniqueItems": true
+        },
+        "inputs": {
+          "type": "array", "items": { "$ref": "#/$defs/input" }, "minItems": 1, "maxItems": 31
+        }
+      },
+      "not": { "required": ["files", "sources"] }
+    },
+    "reply": {
+      "type": "object", "additionalProperties": false,
+      "required": ["s", "b", "g"],
+      "properties": {
+        "s": { "$ref": "#/$defs/text", "description": "Brief summary. Aim for 160 characters. The host keeps up to 240." },
+        "b": { "$ref": "#/$defs/text", "description": "Complete deliverable as a string." },
+        "g": { "oneOf": [{ "const": "" }, { "$ref": "#/$defs/gap" }] },
+        "q": { "$ref": "#/$defs/ask", "description": "Required exactly when the request contains to." }
+      }
+    },
+    "error": {
+      "type": "object", "additionalProperties": false,
+      "required": ["error"],
+      "properties": { "error": { "enum": ["unsupported", "invalid", "busy", "quota", "failed"] } }
+    }
+  }
+}

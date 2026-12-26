@@ -83,7 +83,8 @@ const bin = fileURLToPath(new URL("../bin/symposion.mjs", import.meta.url));
 function setup(t) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "symposion-adapter-"));
   t.after(() => fs.rmSync(tmp, {recursive:true,force:true}));
-  const options = {cwd:tmp,encoding:"utf8",timeout:10000,env:{...process.env,HOME:tmp,SYMPOSION_ADAPTERS:"echo"}};
+  const env = { HOME:tmp, USERPROFILE:tmp, PATH:tmp, SYMPOSION_ADAPTERS:"echo" };
+  const options = {cwd:tmp,encoding:"utf8",timeout:10000,env};
   const cli = (...args) => JSON.parse(execFileSync(process.execPath, [bin,...args,"--json"],options));
   cli("host","sample","--goal","Test the adapter.");
   return {cli,options};
@@ -134,7 +135,7 @@ test("local CLI demo goes through real dispatch, delta, blind, relay and usage",
   assert.deepEqual(report.unpublished,[]);
 });
 
-test("enabled adapters appear in MCP schema and the room invitation picker", async t=>{
+test("enabled adapters appear in the MCP schema and can preview invitations", t=>{
   const {options}=setup(t);
   const req=(id,method,params)=>JSON.stringify({jsonrpc:"2.0",id,method,params});
   const input=[req(1,"tools/list",{}),req(2,"tools/call",{name:"symposion_summon",
@@ -144,11 +145,6 @@ test("enabled adapters appear in MCP schema and the room invitation picker", asy
   const tool=events.find(e=>e.id===1).result.tools.find(x=>x.name==="symposion_summon");
   assert.ok(tool.inputSchema.properties.runtime.enum.includes("echo"));
   assert.equal(JSON.parse(events.find(e=>e.id===2).result.content[0].text).mode,"preview");
-  const url = new URL("../src/ui-page.mjs", import.meta.url).href;
-  const html=execFileSync(process.execPath,["--input-type=module","-e",
-    "import {renderSalonHtml} from "+JSON.stringify(url)+";console.log(renderSalonHtml());"], options);
-  assert.match(html, /name="invRuntime-pick" data-community value="echo"\/><span>echo \(community\)/);
-  new Function(html.split("<script>")[1].split("</script>")[0]);
 });
 
 test("an adapter without native threads runs without inventing a session", async () => {

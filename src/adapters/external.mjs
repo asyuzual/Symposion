@@ -14,10 +14,30 @@ export const guestProtocol = {
 };
 
 export function externalAgent(id, argv) {
+  const wire = argv?.v === 1 && !Array.isArray(argv) && Object.keys(argv).length === 2 && Object.hasOwn(argv,"command");
+  if (wire) argv = argv.command;
   if (!Array.isArray(argv) || !argv.length ||
       argv.some(s => typeof s !== "string" || s.includes("\0")) || !isAbsolute(argv[0]))
     throw new Error("Expected an absolute executable path and fixed arguments.");
   const [command, ...args] = argv;
+  if (wire) {
+    const adapter = communityCli({
+      id, vendor: "external", provider: "Peer (" + id + ")", resume: false, command, args: () => args,
+      encode({frame}) {
+        if (frame?.v !== 1) throw new Error("This peer requires a v1 task.");
+        return JSON.stringify(frame) + "\n";
+      },
+      parse(stdout) {
+        const line = stdout.replace(/\r?\n$/, "");
+        if (/[\r\n]/.test(line) || !line.trim().startsWith("{")) throw new Error("Expected a single JSON reply.");
+        const reply = JSON.parse(line);
+        if (Object.keys(reply).length === 1 && ["unsupported","invalid","busy","quota","failed"].includes(reply.error))
+          return { status: reply.error, peerError: reply.error };
+        return { status: "complete", text: line };
+      },
+    });
+    return { ...adapter, wireVersion: 1 };
+  }
   return communityCli({
     id, vendor: "external", provider: "External (" + id + ")", resume: false,
     command, args: () => args,

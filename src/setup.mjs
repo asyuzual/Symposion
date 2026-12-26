@@ -145,7 +145,8 @@ export function mergeCodexTomlMcpServer(filePath, entry, { apply, removeLegacyAg
     `args = [${entry.args.map((a) => JSON.stringify(a)).join(", ")}]`,
     "",
   ];
-  for (const toolName of CODEX_AUTO_APPROVE_TOOLS) {
+  const grants = entry.args[2] === "--compact" ? [] : CODEX_AUTO_APPROVE_TOOLS;
+  for (const toolName of grants) {
     lines.push(`[mcp_servers.symposion.tools.${toolName}]`, 'approval_mode = "approve"', "");
   }
   const tomlBlock = lines.join("\n");
@@ -228,11 +229,12 @@ export function runSetup({
   apply = false,
   removeLegacyAgora = false,
   checkAuth = true,
+  compact = false,
 }) {
   const doctor = runDoctor({ checkAuth });
   const entry = {
     command: process.execPath,
-    args: [binPath, "mcp", "--home", baseDir],
+    args: [binPath, "mcp", ...(compact ? ["--compact"] : []), "--home", baseDir],
   };
 
   const selected = new Set(

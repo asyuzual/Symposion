@@ -1,0 +1,15 @@
+{
+  "goal": "判定共享照片还有一个引用时是否允许删除文件。只要有引用就必须保留。",
+  "spec": [
+    {
+      "check": "许可用 true，禁止用 false。剩余一个引用时必须为 false。",
+      "by": ["first", "second", "judge"]
+    }
+  ],
+  "tasks": [
+    {"id":"first","guest":"host","task":"独立判断，正文只填 JSON 布尔值。"},
+    {"id":"second","guest":"claude","task":"独立判断，正文只填 JSON 布尔值。"},
+    {"id":"judge","guest":"antigravity","needs":["first","second"],"when":"dispute","task":"用最小反例解释分歧，并指出该怎么验证。"}
+  ],
+  "max_calls": 2
+}

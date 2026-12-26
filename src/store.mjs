@@ -428,7 +428,7 @@ export class SymposionStore {
     });
   }
 
-  createRoom(options) {
+  createRoom(options, { teamPlan = null } = {}) {
     const room = this.draftRoom(options);
     const cleanId = room.id;
     return this.withRoomLock(cleanId, () => {
@@ -437,6 +437,11 @@ export class SymposionStore {
       }
 
       fs.mkdirSync(this.artifactsDir(cleanId), { recursive: true });
+      if (teamPlan) {
+        // Publish the immutable plan before the room becomes visible.
+        room.teamHash = crypto.createHash("sha256").update(JSON.stringify(teamPlan)).digest("hex");
+        atomicWriteJson(path.join(this.roomDir(cleanId), "team.json"), teamPlan);
+      }
       atomicWriteJson(this.roomFile(cleanId), room);
       fs.writeFileSync(this.transcriptFile(cleanId), "", { mode: 0o600 });
       this.renderMarkdown(cleanId, room, []);
@@ -1018,7 +1023,7 @@ export class SymposionStore {
         };
       }
 
-      const { text: cleanBody, hits: bodyHits } = scrubSecrets(String(body).trim());
+      const { text: cleanBody, hits: bodyHits } = scrubSecrets(provenance?.team ? String(body) : String(body).trim());
       const { text: cleanSummary, hits: sumHits } = scrubSecrets(
         summary ? String(summary).trim() : firstLine(cleanBody, 140)
       );
@@ -1652,6 +1657,8 @@ export class SymposionStore {
       for (const m of messages) {
         const meta = [];
         if (m.blindRound) meta.push("BLIND R1");
+        const team = m.provenance?.team;
+        if (team) meta.push("task " + team.id);
         if (m.provenance?.vendor) meta.push(m.provenance.vendor);
         if (m.provenance?.model && m.provenance.model !== "unknown") meta.push(m.provenance.model);
         if (m.latencyMs) meta.push(`${(m.latencyMs / 1000).toFixed(1)}s`);
@@ -1670,6 +1677,7 @@ export class SymposionStore {
           }
           lines.push("");
         }
+        if (team?.request) lines.push("> Request for " + team.delegateTo + " — " + team.request, "");
         lines.push(m.body);
         lines.push("");
       }
