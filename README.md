@@ -2,6 +2,8 @@
 
 [简体中文](./README.zh-CN.md) · [DeepSeek Harness (DSH)](./DSH.md) · [CLI & MCP](./USAGE.md)
 
+https://github.com/user-attachments/assets/b5f947b3-866f-4ea1-8451-2a222f497bf6
+
 I pay for ChatGPT, Claude and Gemini.
 
 Sometimes I ask all three about a project. Then I copy Claude’s answer into ChatGPT, take ChatGPT’s objections over to Gemini, and paste them in.
