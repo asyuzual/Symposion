@@ -36,10 +36,10 @@
 
 ## 想在终端里试试？
 
-会饮 0.5.1 提供 CLI 和 stdio MCP 服务，需要 Node.js 22.13 或更高版本。
+会饮 0.5.2 提供 CLI 和 stdio MCP 服务，需要 Node.js 22.13 或更高版本。
 
 ```sh
-npm install -g symposion@0.5.1
+npm install -g symposion@0.5.2
 symposion config-snippets --compact --json
 symposion ask --goal "这段重试逻辑有没有可能重复扣款？" --guests claude,codex
 ```

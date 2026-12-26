@@ -1,8 +1,11 @@
 {
   "name": "symposion",
-  "version": "0.5.1",
-  "description": "会饮 · CLI and stdio MCP server for parallel tasks, peer handoffs and independent reviews with Codex, Claude Code and Antigravity.",
+  "version": "0.5.2",
+  "description": "会饮 · CLI, DSH plugin and stdio MCP server for parallel tasks, peer handoffs and independent reviews with Codex, Claude Code and Antigravity.",
   "type": "module",
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" }
+  },
   "bin": {
     "symposion": "./bin/symposion.mjs"
   },
@@ -28,6 +31,7 @@
     "codex",
     "google-antigravity",
     "deepseek-harness",
+    "dsh-plugin",
     "mcp",
     "mcp-server",
     "local-first",
@@ -40,6 +44,7 @@
   ],
   "license": "MIT",
   "files": [
+    "cordis.patch.yml",
     "bin/symposion.mjs",
     "src/*.mjs",
     "src/adapters/*.mjs",

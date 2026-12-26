@@ -11,6 +11,16 @@ const posix = { skip: process.platform === "win32" };
 const summon = ["summon", "review", "--runtime", "dsh"];
 const session = "87415321-9e6e-466f-836e-5b0884b9f77c";
 
+test("the npm package ships the DSH bundle with invitation previews enabled", () => {
+  const root = new URL("../", import.meta.url);
+  const pkg = JSON.parse(fs.readFileSync(new URL("package.json", root), "utf8"));
+  const patch = pkg.dsh.bundle.patch;
+  assert.ok(pkg.files.includes(patch.replace(/^\.\//, "")));
+  const config = fs.readFileSync(new URL(patch, root), "utf8");
+  assert.ok(config.includes(pkg.name + "/" + pkg.bin.symposion.slice(2)));
+  assert.match(config, /SYMPOSION_MCP_PREVIEW: ["']1["']/);
+});
+
 function fixture(t, name = "@deepseek-ai/dsh") {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "symposion-dsh-")));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

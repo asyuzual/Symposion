@@ -42,10 +42,10 @@ Some disagreements need a test. Others need a human decision. Symposion tracks t
 
 ## Can I try it from the terminal?
 
-Symposion 0.5.1 comes with a CLI and a stdio MCP server. You’ll need Node.js 22.13 or newer.
+Symposion 0.5.2 comes with a CLI and a stdio MCP server. You’ll need Node.js 22.13 or newer.
 
 ```sh
-npm install -g symposion@0.5.1
+npm install -g symposion@0.5.2
 symposion config-snippets --compact --json
 symposion ask --goal "Could this retry loop charge someone twice?" --guests claude,codex
 ```

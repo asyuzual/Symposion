@@ -189,6 +189,28 @@ node bin/symposion.mjs relay trial --between codex,claude --turns 2 --directed -
 - `--max-prompt-bytes N` limits each composed prompt, excluding CLI overhead, tool calls, provider context and output. Blind rounds check all guests against this cap first. Relays can reach the cap after earlier turns have finished. Antigravity also enforces a 100 KiB prompt limit.
 - `--compact` on `summon` or `relay` references repeated bodies while preserving speakers, sequence, revisions and resolutions. On resume it can shorten instructions and omit an unchanged ledger or precedent list when delivery receipts match. Changed pin lists are sent again. No model summarizes the content. If native context was lost, use `summon --no-resume`.
 
+## DeepSeek Harness Web
+
+在 DSH Web 里用会饮，运行下面的安装命令，再重启 DSH Web。已配置同名 `symposion` MCP 服务时，请勿重复安装。
+
+To use Symposion in DSH Web, run the install command and restart DSH Web. Skip this step if you already have an MCP server named `symposion`.
+
+```sh
+dsh plugin --profile web add symposion
+```
+
+试着说「用会饮邀请 Claude 和 Codex 一起评审这个项目。先给我看邀请名单和工作目录，等我确认再发。」
+
+Try “Invite Claude and Codex to review this project with Symposion. Show me the guests and workspace first, then wait for my approval.”
+
+插件按需加载工具，单人邀请和盲评默认先预览。实际调用可能向服务商发送项目内容并消耗额度。卸载插件后，本地讨论记录仍会保留。
+
+The plugin loads tools on demand. `symposion_summon` and `symposion_blind_round` preview by default. Passing `dry_run: false` can send project content to providers and use quota. Removing the plugin leaves local discussions intact.
+
+```sh
+dsh plugin --profile web remove symposion
+```
+
 ## Stdio MCP
 
 Use `mcp` for the full set of named tools or `mcp --compact` for [three tools with on-demand schemas](./protocol/INCREMENTAL.md). Choose the matching profile when you generate configuration or run setup.
