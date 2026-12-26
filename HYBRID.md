@@ -29,7 +29,7 @@ The plist uses your installed Node's absolute path and current PATH, runs as you
 
 ## Deploy the static UI (manual, after browser acceptance)
 
-1. Build: `npm run build:pages`. Only `dist/index.html` and `dist/.nojekyll` are generated. Do not publish the store, workspaces, logs or .env files.
+1. Build: `npm run build:pages`. The build generates the Salon, static guides at `/guide/` and `/zh/`, `robots.txt`, `sitemap.xml`, `llms.txt` and `.nojekyll`. Publish only these files from a clean build. Do not publish the store, workspaces, logs or .env files.
 2. In GitHub repository Settings → Pages, choose GitHub Actions. Set custom domain to **symposion.asyuzual.com**; at the DNS provider create a CNAME for `symposion` pointing to `asyuzual.github.io`. Verify domain ownership and enable HTTPS once available. Custom domains for Actions deployments are configured through Pages settings, not the artifact's CNAME file.
 3. In Actions → Publish Hybrid Salon → Run workflow, select main. This workflow is manual-only, tests before build and deploys dist only. A regular push does not publish it. The first run is required to make the public HTTPS browser test possible; treat it as a controlled preview and do not add the personal-homepage link until it passes.
 4. Open the deployed HTTPS address on the computer running Companion. Perform the acceptance checklist below. No public domain is assumed to be live by this release.

@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { routeFor, trackAttempt, withGuestLease } from "../usage.mjs";
+import { routeFor, trackAttempt, withTurnLease } from "../usage.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { normalizeHandle } from "../store.mjs";
+import { discussionView, snapshot } from "./discussion.mjs";
+import { AGY_PROMPT_BYTES } from "./antigravity.mjs";
 import { getAdapter } from "./registry.mjs";
 import { QuotaExhaustedError } from "./quota.mjs";
 
@@ -126,6 +127,7 @@ export function buildDeltaPrompt({
   store,
   recalledPrecedents = [],
   blindRound = false,
+  scoped = false,
   compact = false,
   sameLedger = false,
   samePrecedents = false,
@@ -144,7 +146,7 @@ export function buildDeltaPrompt({
     );
     lines.push(`Question / Goal: ${room.goal}`);
     lines.push(`Workspace root: ${room.workspace}`);
-    if (!blindRound) lines.push(`Living banquet folio: ${store.markdownFile(room.id)}`);
+    if (!blindRound && !scoped) lines.push(`Living banquet folio: ${store.markdownFile(room.id)}`);
     if (blindRound) {
       lines.push(
         "BLIND ROUND 1: Use the goal and pinned sources. Do not consult banquet files, peers, prior transcripts or precedents. Form an independent position."
@@ -345,18 +347,34 @@ export function normalizeTurnUsage(turnResult, existingParticipant, isResume) {
 }
 
 export async function summonIntoRoom(store, roomId, options) {
-  const room = store.loadRoom(roomId);
-  const route = routeFor(room, options);
-  if (options.dryRun) return performTurn(store, roomId, options);
-  return withGuestLease(store, roomId, route.handle, () => performTurn(store, roomId, options));
+  const turn = async () => {
+    const input = snapshot(store, roomId);
+    const prepared = prepareTurn(store, input, options);
+    if (options.dryRun) return prepared.plan;
+    const finish = await prepared.run();
+    // An explicit edit may change a pinned file. Retain the edit receipt, then
+    // require the owner to review and re-pin that version before the next turn.
+    return finish(options.access === "edit" ? null : checkPins(store, input.room));
+  };
+  if (options.dryRun) return turn();
+  const exclusive = options.blindRound || options.access === "edit";
+  const handle = exclusive ? null : options.handle || getAdapter(options.runtime).id;
+  return withTurnLease(store, roomId, handle, turn);
 }
 
-async function performTurn(
-  store,
-  roomId,
-  {
-    runtime,
-    handle = null,
+// Check once for the whole batch so all pending attempts get the same outcome.
+function checkPins(store, room) {
+  try { store.assertPinsUnchanged(room); }
+  catch (error) { return error; }
+}
+
+function prepareTurn(store, input, options, batch = false) {
+  const base = routeFor(input.room, options);
+  if (options.blindRound && options.access === "edit") throw new Error("Blind rounds require read access. Use a separate turn for edits.");
+  const { room, history, scoped, roundAfter, reviewThrough, reset } =
+    discussionView(input, base.handle, options, batch);
+  const roomId = room.id;
+  const {
     role = null,
     model = null,
     effort = null,
@@ -367,23 +385,18 @@ async function performTurn(
     noPrecedents = false,
     blindRound = false,
     compact = false,
-    dryRun = false,
     maxPromptBytes = null,
-    allowClaudeViaGoogle = false, allowG1Credits = false, allowClaudeWeb = false,
+    allowG1Credits = false, allowClaudeWeb = false,
     pureSubscription = true,
     viaConversationService = false,
-  }
-) {
-  const room = store.loadRoom(roomId);
-  const route = routeFor(room, { runtime, handle, model, viaConversationService, pureSubscription, access,
-    allowClaudeViaGoogle, allowG1Credits, allowClaudeWeb, noResume, blindRound });
+  } = options;
+  const route = reset && base.resume ? routeFor(room, { ...options, noResume: true }) : base;
   const { runtime: normalizedRt, handle: participantHandle, resume: isResume } = route;
   const adapter = getAdapter(normalizedRt);
   const existing = room.participants[participantHandle];
   // Native delivery is independent of a user reading the same handle via CLI/MCP.
   const prior = existing?.delivery;
   const sameThread = isResume && prior?.sessionId === existing.nativeSessionId;
-  const history = blindRound ? [] : store.readMessages(roomId, {limit:0}).filter(m => m.seq <= room.seq);
   // A v0.2 export may already have a reliable delivery receipt. A manual read
   // or an old blind snapshot alone cannot prove delivery to a native session.
   const legacy = isResume && !sameThread ? history.findLast(m =>
@@ -414,7 +427,7 @@ async function performTurn(
   const sameLedger = sameThread && prior.ledgerHash === ledgerHash;
   const samePrecedents = sameThread && prior.precedentHash === precedentHash;
   const compose = (reduce) => buildDeltaPrompt({
-    compact: reduce, sameLedger, samePrecedents,
+    compact: reduce, sameLedger, samePrecedents, scoped,
     pinsChanged: isResume && (!sameThread || prior.pinsHash !== pinsHash),
     room,
     handle: participantHandle,
@@ -441,74 +454,82 @@ async function performTurn(
     throw new Error("maxPromptBytes must be a positive integer.");
   if (maxPromptBytes !== null && promptBytes > maxPromptBytes)
     throw new Error("Prompt is " + promptBytes + " bytes, over the " + maxPromptBytes + " byte limit. No call made.");
-  if (dryRun) return { mode: "preview", ...plan };
-  const promptChars = prompt.length;
-  const schemaFile = writeTempSchemaFile();
-  const startedAt = Date.now();
+  if (normalizedRt === "antigravity" && !viaConversationService && promptBytes > AGY_PROMPT_BYTES)
+    throw new Error("Prompt exceeds the 100 KiB Antigravity limit. Shorten the question or pin a source.");
+  return { plan: { mode: "preview", ...plan }, run };
 
-  const attempt = trackAttempt(store, roomId, plan);
-  let turnResult;
-  try {
-    turnResult = await adapter.runTurn({
-      workspace: room.workspace, prompt, schemaFile, schema: STRUCTURED_RESPONSE_SCHEMA,
-      sessionId: isResume ? existing.nativeSessionId : null, model, effort, access,
-      timeoutMs, pureSubscription, handle: participantHandle,
-      allowG1Credits: normalizedRt === "antigravity" && allowG1Credits === true,
-      allowClaudeWeb: normalizedRt === "claude" && allowClaudeWeb === true,
-      ...(viaConversationService ? { viaConversationService, room, store } : {}),
-    });
-    if (turnResult.asyncConversation) {
-      attempt.finish("external");
-      store.joinParticipant(roomId, {
-        handle: participantHandle,
-        vendor: "google",
-        runtime: "antigravity",
-        model: turnResult.model || model || "antigravity-native",
-        surface: "antigravity-conversation",
-        role: role || "antigravity guest",
-        nativeSessionId: turnResult.sessionId,
-        subscriptionMode: "native-conversation-service",
+  async function run() {
+    const promptChars = prompt.length;
+    const schemaFile = writeTempSchemaFile();
+    const startedAt = Date.now();
+
+    const attempt = trackAttempt(store, roomId, plan);
+    let turnResult;
+    try {
+      turnResult = await adapter.runTurn({
+        workspace: room.workspace, prompt, schemaFile, schema: STRUCTURED_RESPONSE_SCHEMA,
+        sessionId: isResume ? existing.nativeSessionId : null, model, effort, access,
+        timeoutMs, pureSubscription, handle: participantHandle,
+        allowG1Credits: normalizedRt === "antigravity" && allowG1Credits === true,
+        allowClaudeWeb: normalizedRt === "claude" && allowClaudeWeb === true,
+        ...(viaConversationService ? { viaConversationService, room, store } : {}),
       });
-      return {
-        mode: "async_conversation_created",
-        handle: participantHandle,
-        conversationId: turnResult.sessionId,
-        detail: turnResult.detail,
-      };
+      if (turnResult.asyncConversation) {
+        attempt.finish("external");
+        store.joinParticipant(roomId, {
+          handle: participantHandle,
+          vendor: "google",
+          runtime: "antigravity",
+          model: turnResult.model || model || "antigravity-native",
+          surface: "antigravity-conversation",
+          role: role || "antigravity guest",
+          nativeSessionId: turnResult.sessionId,
+          subscriptionMode: "native-conversation-service",
+        });
+        return () => ({
+          mode: "async_conversation_created",
+          handle: participantHandle,
+          conversationId: turnResult.sessionId,
+          detail: turnResult.detail,
+        });
+      }
+    } catch (err) {
+      if (err instanceof QuotaExhaustedError || err?.code === "QUOTA_EXHAUSTED") {
+        attempt.finish("paused_quota");
+        const pauseInfo = store.pauseParticipantQuota(roomId, participantHandle, {
+          reason: err.message,
+          resetAt: err.resetAt || null,
+          runtime: normalizedRt,
+          vendor: adapter.vendor, community: adapter.kind === "community",
+        });
+        return () => ({
+          mode: "paused_quota",
+          handle: participantHandle,
+          runtime: normalizedRt,
+          preservedCursor: pauseInfo.deliveryThrough ?? pauseInfo.lastSeenSeq,
+          preservedSessionId: pauseInfo.nativeSessionId,
+          resetAt: pauseInfo.quotaState.resetAt,
+          reason: pauseInfo.quotaState.reason,
+          resumeHint: `symposion resume ${roomId} --as ${participantHandle}`,
+        });
+      }
+      attempt.finish("failed");
+      throw err;
     }
-  } catch (err) {
-    if (err instanceof QuotaExhaustedError || err?.code === "QUOTA_EXHAUSTED") {
-      attempt.finish("paused_quota");
-      const pauseInfo = store.pauseParticipantQuota(roomId, participantHandle, {
-        reason: err.message,
-        resetAt: err.resetAt || null,
-        runtime: normalizedRt,
-        vendor: adapter.vendor, community: adapter.kind === "community",
-      });
-      return {
-        mode: "paused_quota",
-        handle: participantHandle,
-        runtime: normalizedRt,
-        preservedCursor: pauseInfo.lastSeenSeq,
-        preservedSessionId: pauseInfo.nativeSessionId,
-        resetAt: pauseInfo.quotaState.resetAt,
-        reason: pauseInfo.quotaState.reason,
-        resumeHint: `symposion resume ${roomId} --as ${participantHandle}`,
-      };
-    }
-    attempt.finish("failed");
-    throw err;
+
+    const latencyMs = Date.now() - startedAt;
+    return pinError => {
+      try {
+        if (pinError) throw pinError;
+        return publish(turnResult, latencyMs, attempt, promptChars);
+      } catch (err) {
+        attempt.finish("publish_failed");
+        throw err;
+      }
+    };
   }
 
-  const latencyMs = Date.now() - startedAt;
-  try {
-    return publish();
-  } catch (err) {
-    attempt.finish("publish_failed");
-    throw err;
-  }
-
-  function publish() {
+  function publish(turnResult, latencyMs, attempt, promptChars) {
     const parsed = parseStructuredOutput(turnResult.text);
     const turnUsage = normalizeTurnUsage(turnResult, existing, isResume);
 
@@ -538,6 +559,8 @@ async function performTurn(
         subscriptionMode: turnResult.subscriptionMode || "official-subscription",
         nativeSessionId: sessionId,
         attemptId: attempt.attemptId,
+        ...(blindRound && { roundAfter }),
+        ...(reviewThrough != null && { reviewThrough }),
         savedBytes,
         compact: Boolean(compact),
         provider: route.provider,
@@ -592,58 +615,42 @@ export async function runBlindRound(
   if (!Array.isArray(guests) || guests.length === 0) {
     throw new Error("Provide at least one guest spec for a blind round.");
   }
-  const room = store.loadRoom(roomId);
-  const snapshotSeq = room.seq;
-
   const specs = guests.map(g => typeof g === "string" ? parseGuestSpec(g) : g);
-  checkRoster(room, specs, allowClaudeViaGoogle, true, access, allowClaudeWeb);
-  // Check the complete roster before starting any guest when a byte cap is configured.
-  if (maxPromptBytes !== null && !dryRun) {
-    const plan = await runBlindRound(store, roomId, specs, { instruction, effort, access, timeoutMs,
-      pureSubscription, allowClaudeViaGoogle, allowG1Credits, allowClaudeWeb, maxPromptBytes, dryRun: true });
-    if (plan.errors.length) throw new Error(plan.errors.map(e => e.error).join(" | "));
-  }
-  const tasks = specs.map(spec => {
-    return summonIntoRoom(store, roomId, {
-      runtime: spec.runtime,
-      handle: spec.handle || null,
-      model: spec.model || null,
-      role: spec.role || "independent guest",
-      effort: spec.effort || effort,
-      access,
-      instruction:
-        instruction ||
+  async function intake() {
+    const input = snapshot(store, roomId);
+    const snapshotSeq = input.room.seq;
+    // Prepare the entire roster before any client can spend quota.
+    const prepared = specs.map(spec => prepareTurn(store, input, {
+      runtime: spec.runtime, handle: spec.handle, model: spec.model,
+      role: spec.role || "independent guest", effort: spec.effort || effort, access,
+      instruction: instruction ||
         "Blind Round 1: give your fully independent, concrete analysis before seeing other guests' positions. Surface concrete objections and typed cruxes (value_fork or empirical_probe).",
-      timeoutMs,
-      blindRound: true,
-      allowClaudeViaGoogle, allowG1Credits, allowClaudeWeb, maxPromptBytes, dryRun,
-      noPrecedents: true,
-      pureSubscription,
-    });
-  });
+      timeoutMs, blindRound: true, noPrecedents: true, pureSubscription,
+      allowClaudeViaGoogle, allowG1Credits, allowClaudeWeb, maxPromptBytes,
+    }, true));
+    const plans = prepared.map(p => p.plan);
+    checkRoster(plans);
+    if (dryRun) return { snapshotSeq, results: plans, errors: [] };
 
-  const settled = await Promise.allSettled(tasks);
-  const results = [];
-  const errors = [];
-  settled.forEach((s, idx) => {
-    if (s.status === "fulfilled") {
-      results.push(s.value);
-    } else {
-      errors.push({
-        guest: guests[idx],
-        error: s.reason instanceof Error ? s.reason.message : String(s.reason),
-      });
+    const settled = await Promise.allSettled(prepared.map(p => p.run()));
+    const pinError = checkPins(store, input.room);
+    const results = [], errors = [];
+    for (const [index, item] of settled.entries()) {
+      try {
+        if (item.status === "rejected") throw item.reason;
+        results.push(item.value(pinError));
+      } catch (error) {
+        errors.push({ guest: guests[index], error: error.message || String(error) });
+      }
     }
-  });
-
-  return { snapshotSeq, results, errors };
+    return { snapshotSeq, results, errors };
+  }
+  return dryRun ? intake() : withTurnLease(store, roomId, null, intake);
 }
 
-function checkRoster(room, guests, allowClaudeViaGoogle, blindRound, access, allowClaudeWeb) {
+function checkRoster(routes) {
   const seen = new Set();
-  for (const guest of guests) {
-    const { handle } = routeFor(room, { runtime: guest.runtime, handle: guest.handle, model: guest.model,
-      blindRound, access, allowClaudeViaGoogle, allowClaudeWeb });
+  for (const {handle} of routes) {
     if (seen.has(handle)) throw new Error("Duplicate guest @" + handle + " in the roster.");
     seen.add(handle);
   }
@@ -686,14 +693,15 @@ export async function runRelay(
   if (guests.length === 0) throw new Error("Provide at least one guest for relay.");
 
   const room = store.loadRoom(roomId);
-  checkRoster(room, guests, allowClaudeViaGoogle, false, access, allowClaudeWeb);
+  const routes = guests.map(g => routeFor(room, { ...g, access, allowClaudeViaGoogle, allowClaudeWeb }));
+  checkRoster(routes);
   if (dryRun) return { turns: await Promise.all(guests.map(g => summonIntoRoom(store, roomId,
-    { ...g, instruction, access, noPrecedents, compact, allowClaudeViaGoogle, allowG1Credits, allowClaudeWeb, pureSubscription, maxPromptBytes, dryRun }))),
+    { ...g, directed, instruction, access, noPrecedents, compact, allowClaudeViaGoogle, allowG1Credits, allowClaudeWeb, pureSubscription, maxPromptBytes, dryRun }))),
     stopReason: "preview_current_inputs_only", maxTurnsApplied: 0 };
   if (!Number.isSafeInteger(maxTurns) || maxTurns < 1) throw new Error("Choose a positive number of turns.");
   const effectiveMax = Math.max(1, Math.min(maxTurns, room.maxAutoTurns || 8));
   const turns = [];
-  const byHandle = new Map(guests.map(g => [routeFor(room, { ...g, allowClaudeViaGoogle }).handle, g]));
+  const byHandle = new Map(routes.map((r, i) => [r.handle, guests[i]]));
   let next = guests[0];
   let stagnantStreak = 0;
   let stopReason = "max_turns";
@@ -701,6 +709,7 @@ export async function runRelay(
   for (let i = 0; i < effectiveMax; i++) {
     const guest = directed ? next : guests[i % guests.length];
     const res = await summonIntoRoom(store, roomId, {
+      directed,
       runtime: guest.runtime,
       handle: guest.handle,
       model: guest.model,

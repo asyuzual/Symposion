@@ -17,10 +17,12 @@ function escapeHtml(value) {
 export function renderSalonHtml({ baseDir = "", hybrid = false } = {}) {
   const ADAPTERS = (hybrid ? [] : listAdapters())
     .filter(a => a.kind === "community" && a.enabled)
-    .map(({ id }) => {
+    .map(({ id, vendor }) => {
       const key = escapeHtml(id);
-      return '<label class="choice"><input type="radio" name="invRuntime-pick" data-community value="' +
-        key + '"/><span>' + key + ' (community)</span></label>';
+      const label = vendor === "deepseek" ? "DeepSeek (DSH)" : key + " (community)";
+      const marker = vendor === "deepseek" ? 'data-community="deepseek"' : 'data-community';
+      return '<label class="choice"><input type="radio" name="invRuntime-pick" ' +
+        marker + ' value="' + key + '"/><span>' + label + '</span></label>';
     }).join("");
   const parts = { STYLE, SCRIPT, HASH, ADAPTERS, DIRECTORY: escapeHtml(hybrid ? "" : baseDir), MODE: hybrid ? "1" : "0", CONNECT: hybrid ? " " + COMPANION_URL : "", PROTOCOL: HYBRID_PROTOCOL, COMPANION: COMPANION_URL };
   return template.replace(/<!-- (STYLE|SCRIPT|HASH|ADAPTERS|DIRECTORY|MODE|CONNECT|PROTOCOL|COMPANION) -->/g, (_, key) => parts[key]);

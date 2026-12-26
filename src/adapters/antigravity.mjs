@@ -4,8 +4,10 @@ import { discoverAntigravity, PAID_API_KEY_VARS } from "../discovery.mjs";
 import { detectQuotaError, QuotaExhaustedError } from "./quota.mjs";
 export { detectQuotaError, QuotaExhaustedError };
 
+export const AGY_PROMPT_BYTES = 100 * 1024;
+
 function cleanAgyEnv(baseEnv = process.env, { pureSubscription = true } = {}) {
-  const env = { ...baseEnv };
+  const { SYMPOSION_AGENTS, ...env } = baseEnv;
   for (const key of Object.keys(env)) {
     if (
       key.startsWith("CLAUDE") ||
@@ -154,7 +156,7 @@ export async function runAntigravityTurn({
     );
   }
 
-  if (Buffer.byteLength(prompt, "utf8") > 100 * 1024) {
+  if (Buffer.byteLength(prompt, "utf8") > AGY_PROMPT_BYTES) {
     throw new Error("Prompt exceeds 100 KiB CLI argument safety bound for `agy -p`. Pin large files instead of inlining them.");
   }
 

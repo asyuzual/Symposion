@@ -1,6 +1,75 @@
-# Connect a CLI to Symposion
+# Invite an agent · 邀请 Agent
 
-A community adapter is a small, reviewed JavaScript module. It translates one command and its final answer. Symposion supplies the prompt, handles the room and keeps the delivery receipt. Contributions use the existing Node runtime and test runner.
+## DeepSeek Harness (DSH)
+
+装好官方 npm 包 `@deepseek-ai/dsh`，让会饮能在 PATH 里找到它。重启会饮，首页就能选 **DSH**。想先确认一下，在解压目录运行下面两条命令。第一条列出名单，第二条只预览。
+
+On macOS or Linux, put the official npm command for DeepSeek Harness on PATH. Restart the Salon or MCP server. Select **DSH** on the home screen or preview a question from the release directory.
+
+```sh
+node bin/symposion.mjs adapters
+node bin/symposion.mjs ask --guests dsh,claude --goal "Who would pay for this?" --json
+```
+
+**看到名字，说明找到了程序。** 真正提问前，请确认 [DSH 无界面模式](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/headless/README.zh.md#credentials)能用。它默认不沿用桌面登录。会饮不转交终端里的 API 密钥，DSH 自己仍会读取工作目录或 `$DSH_HOME` 下的 `.env`，可能产生费用。确认后给上面的 `ask` 加 `--run`。
+
+**Detection leaves authentication unchecked.** The [headless profile](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/headless/README.md#credentials) normally uses separate credentials. Symposion filters inherited API keys. DSH itself can load a workspace or `$DSH_HOME` `.env` and incur charges. Use a trusted workspace. Add `--run` only after checking both clients. DSH chooses the model, gets read-only access with approvals disabled and can resume in the same workspace. Tested with DSH 0.3.0-rc.4 on Node 24.22.3 using a local simulated provider.
+
+## Other agents · 其他 Agent
+
+能用命令行或 MCP 的 Agent 可以直接[向会饮提问](./USAGE.md#agent-cli)。要让会饮邀请它回答，放一个支持下文 JSON 格式的可执行文件到 `~/.symposion/guests/`。文件名就是席位名，比如 `critic`。普通聊天程序需要适配。重启网页或 MCP 服务后生效。
+
+Agents can [call Symposion](./USAGE.md#agent-cli) through the CLI or MCP. To accept invitations, install a trusted executable that speaks the JSON protocol below in `~/.symposion/guests/`. Its filename is the ID. Restart long-running hosts. Project directories and `--home` never supply executables.
+
+On macOS and Linux, use a lowercase ID starting with a letter, up to 40 letters, digits or hyphens. Use regular files owned by you. Keep the directories and programs writable only by you. Symlinks and conflicting names are ignored. For fixed arguments or other platforms, use the explicit registration below.
+
+## Try a guest offline · 离线试跑
+
+This example installs a guest in a temporary home. The first question previews the request. The second runs the example without calling a model.
+
+在解压目录里试一次。示例装进临时目录，只在括号内生效。先预览，再让它回一句话，不调用模型。
+
+```sh
+(
+  set -eu
+  export HOME="$(mktemp -d)"
+  export SYMPOSION_HOME="$HOME/rooms-demo"
+  mkdir -p "$HOME/.symposion/guests"
+  install -m 700 examples/guest.mjs "$HOME/.symposion/guests/critic"
+  node bin/symposion.mjs ask --guests critic --goal "Can you hear me?" --json
+  node bin/symposion.mjs ask --guests critic --goal "Can you hear me?" --json --run
+)
+```
+
+## Connect a guest · 接入自己的程序
+
+Set `SYMPOSION_AGENTS` in the process that starts the CLI, Salon or MCP server. Restart long-running hosts. Use the absolute path to a trusted executable, followed by fixed arguments. Use absolute paths for scripts too, since the child runs in the room’s workspace.
+
+把下面的 JSON 设为启动会饮时的环境变量 `SYMPOSION_AGENTS`。将路径换成自己的绝对路径，重启已运行的 MCP 或网页服务。配置好后，`research` 就能像 `codex` 一样出现在 `--guests` 里。
+
+```json
+{"research":["/opt/agents/research"],"critic":["/usr/bin/python3","/opt/agents/critic.py"]}
+```
+
+Use a unique lowercase ID beginning with a letter, at most 40 letters, digits or hyphens. `describe --json` reports enabled adapters and `guestProtocol`. MCP hosts can discover the IDs in `symposion_summon` via `tools/list`.
+
+| Channel | JSON over UTF-8 |
+| --- | --- |
+| stdin | One request per process. `schemaVersion` is `1`, `access` is `"read"`. Send `prompt` to your agent. `handle` identifies the seat. `model` and `effort` may be null. `schema` describes a structured answer. |
+| stdout | Exit successfully with one object, e.g. `{"status":"complete","text":"Two posts can share a file."}`. For a structured answer, serialize the object matching `schema` into the `text` string. Optional fields include `model` and per-turn `usage`. |
+| Errors | Return `{"status":"quota"}` to pause, or `{"status":"failed"}` on failure. Keep logs on stderr. Extra stdout, incomplete JSON, blank answers and nonzero exits cannot publish a reply. |
+
+程序每轮启动一次，从标准输入读 JSON，把 `prompt` 交给自己的 Agent。标准输出只写一个 JSON 对象，例如 `{"status":"complete","text":"两篇帖子可能共用同一张图。"}`。日志写到标准错误。追问由会饮附上这次允许看到的上下文。
+
+The host selects commands. Rooms and model replies can only name configured guests. The launcher runs without a shell, filters inherited variables and limits time and output. This protocol is stateless. No native session is resumed. Use a smaller room if the visible transcript exceeds 200 messages.
+
+**Trust the executable before registering it.** Read access is a protocol request. The program still runs with your local permissions, can use its saved login and may send data to a provider. Keep secrets out of command arguments and configuration.
+
+**只登记可信程序。** 只读是双方的约定，程序仍拥有本机进程权限，也可能使用已登录的账号和额度。请勿把密钥写进启动参数或配置。
+
+## Custom CLI adapters
+
+If a CLI needs its own output parser or native session resumption, a reviewed JavaScript adapter can translate its protocol. The rest of this guide covers that path.
 
 ## Try a complete turn offline
 
@@ -37,7 +106,7 @@ import { myagent } from "../../examples/myagent/adapter.mjs";
 export const community = [echo, myagent];
 ```
 
-4. Write `examples/myagent/fixtures.json` using the [example fixture](./examples/echo/fixtures.json) as a guide. Run `npm run test:adapters` and `npm test`. The shared suite discovers every registered specification, including disabled ones. It replaces the process launcher with a function that feeds the fake stdout to your parser. Only the bundled local example runs an actual child CLI during integration tests.
+4. Write `examples/myagent/fixtures.json` using the [example fixture](./examples/echo/fixtures.json) as a guide. Run `npm run test:adapters` and `npm test`. The shared suite discovers every registered specification, including disabled ones. It replaces the process launcher with a function that feeds the fake stdout to your parser. Integration tests run only local examples and offline fixtures.
 5. To preview a reviewed adapter, set `SYMPOSION_ADAPTERS=myagent` in the process launching the CLI, local UI or MCP server, then restart it. Multiple IDs use commas. Run `node bin/symposion.mjs adapters --json` to inspect registration. Enabled means allowed to run. It does not check installation, login or quota. Native discovery remains separate.
 
 In a room, use **Invite** or **Blind review**. In the terminal, use `summon`, `blind` or `relay`. The MCP server advertises enabled runtimes in `symposion_summon`. The default home picker stays focused on native clients.

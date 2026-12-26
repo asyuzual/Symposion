@@ -91,7 +91,7 @@ function setup(t) {
 
 test("runtime selection is opt-in and rejects filenames and mixed write rosters", t => {
   const {options,cli}=setup(t);
-  const disabled = {...options, env:{...options.env,SYMPOSION_ADAPTERS:""}};
+  const disabled = {...options, env:{...options.env,PATH:options.cwd,SYMPOSION_ADAPTERS:"",SYMPOSION_AGENTS:""}};
   const list=JSON.parse(execFileSync(process.execPath,[bin,"adapters","--json"],disabled));
   assert.deepEqual(list.filter(x=>x.enabled).map(a=>a.id),["codex","claude","antigravity"]);
   for (const [opt, args, reason] of [

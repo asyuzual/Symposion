@@ -1,3 +1,4 @@
+import { VERSION } from "./hybrid.mjs";
 // Metadata only. Never start a thread, send a prompt, or read provider credentials.
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
@@ -11,7 +12,7 @@ const timeout = 8000;
 const modelId = /^[a-zA-Z0-9][a-zA-Z0-9_.:/\[\]-]{0,159}$/;
 function cleanEnv(runtime) {
   return Object.fromEntries(Object.entries(process.env).filter(([k]) => {
-    if (PAID_API_KEY_VARS.includes(k)) return false;
+    if (k === "SYMPOSION_AGENTS" || PAID_API_KEY_VARS.includes(k)) return false;
     if (runtime === "codex" && k === "CODEX_HOME") return true;
     if (runtime === "claude" && k === "CLAUDE_CONFIG_DIR") return true;
     return !/^(?:CODEX|OPENAI|CLAUDE|ANTHROPIC|ANTIGRAVITY)_/.test(k);
@@ -90,7 +91,7 @@ export function listCodexModels(bin, { env = cleanEnv("codex"), timeoutMs = time
         }
       }
     });
-    send({ id: 1, method: "initialize", params: { clientInfo: { name: "symposion", title: "Symposion", version: "0.4.0" } } });
+    send({ id: 1, method: "initialize", params: { clientInfo: { name: "symposion", title: "Symposion", version: VERSION } } });
   });
 }
 

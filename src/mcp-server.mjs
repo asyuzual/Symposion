@@ -1,4 +1,6 @@
+import { VERSION } from "./hybrid.mjs";
 import { activeIds } from "./adapters/registry.mjs";
+import { checkArguments, efforts } from "./arguments.mjs";
 import fs from "node:fs";
 import { SymposionStore, defaultBaseDir } from "./store.mjs";
 import { runDoctor } from "./discovery.mjs";
@@ -8,7 +10,16 @@ import { summonIntoRoom, runBlindRound } from "./adapters/index.mjs";
 const PROTOCOL_VERSION = "2025-03-26";
 const SERVER_INFO = {
   name: "symposion",
-  version: "0.4.0",
+  version: VERSION,
+};
+
+// The DSH bundle previews invitations until the caller explicitly requests a live turn.
+const previewByDefault = process.env.SYMPOSION_MCP_PREVIEW === "1";
+const previewOption = {
+  type: "boolean", default: previewByDefault,
+  description: previewByDefault
+    ? "Preview by default. Set false only after the user approves the workspace, guests and quota use."
+    : "Set true to preview without launching guests.",
 };
 
 const TOOLS = [
@@ -18,6 +29,7 @@ const TOOLS = [
       "Inspect locally installed official AI CLIs and macOS Desktop-app bundled binaries (ChatGPT.app Codex, Claude.app Claude Code, Antigravity `agy`), login readiness, pure-subscription guards, and optional Antigravity quota windows.",
     inputSchema: {
       type: "object",
+      additionalProperties: false,
       properties: {
         check_auth: { type: "boolean", default: true },
         check_quota: { type: "boolean", default: false },
@@ -203,20 +215,22 @@ const TOOLS = [
   {
     name: "symposion_blind_round",
     description:
-      "Invite multiple CLI guests concurrently against the exact same pre-round snapshot (zero cross-visibility, zero precedent anchoring) to obtain genuinely independent Round 1 positions.",
+      "Invite read-only guests using the same opening material. Replies are held until all calls settle. Clients share the workspace. Use dry_run: true to preview.",
     inputSchema: {
       type: "object",
+      additionalProperties: false,
       required: ["room_id", "guests"],
       properties: {
         room_id: { type: "string" },
-        dry_run: { type: "boolean", default: false },
+        dry_run: previewOption,
         max_prompt_bytes: { type: "integer", minimum: 1 },
         guests: {
           type: "array",
-          items: { type: "string", description: "Guest spec: 'codex', 'claude', 'antigravity', or 'handle:runtime:model'" },
+          minItems: 1,
+          items: { type: "string", description: "An enabled runtime from symposion_summon, or handle:runtime[:model]." },
         },
         instruction: { type: "string" },
-        effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
+        effort: { type: "string", enum: efforts },
       },
     },
   },
@@ -226,6 +240,7 @@ const TOOLS = [
       "Invite an enabled CLI guest. Native session resumption depends on client support. Check provider billing before use.",
     inputSchema: {
       type: "object",
+      additionalProperties: false,
       required: ["room_id", "runtime"],
       properties: {
         room_id: { type: "string" },
@@ -233,14 +248,14 @@ const TOOLS = [
         handle: { type: "string" },
         role: { type: "string" },
         model: { type: "string" },
-        effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
+        effort: { type: "string", enum: efforts },
         access: { type: "string", enum: ["read", "edit"], default: "read" },
         instruction: { type: "string" },
         no_resume: { type: "boolean", default: false },
         no_precedents: { type: "boolean", default: false },
         compact: { type: "boolean", default: false },
         blind_round: { type: "boolean", default: false },
-        dry_run: { type: "boolean", default: false },
+        dry_run: previewOption,
         max_prompt_bytes: { type: "integer", minimum: 1 },
       },
     },
@@ -463,6 +478,8 @@ export function createMcpHandler({ baseDir = defaultBaseDir() } = {}) {
 }
 
 async function dispatchTool(store, name, args) {
+  const schema = TOOLS.find(tool => tool.name === name)?.inputSchema;
+  if (schema?.additionalProperties === false) checkArguments(args, schema);
   switch (name) {
     case "symposion_doctor":
       return runDoctor({ checkAuth: args.check_auth !== false, checkQuota: Boolean(args.check_quota) });
@@ -535,7 +552,7 @@ async function dispatchTool(store, name, args) {
       return { ...store.roomSummary(store.loadRoom(args.room_id)), usage: usageSummary(store, args.room_id) };
     case "symposion_blind_round":
       return await runBlindRound(store, args.room_id, args.guests || [], {
-        dryRun: args.dry_run === true, maxPromptBytes: args.max_prompt_bytes,
+        dryRun: args.dry_run ?? previewByDefault, maxPromptBytes: args.max_prompt_bytes,
         instruction: args.instruction || null,
         effort: args.effort || null,
       });
@@ -551,8 +568,7 @@ async function dispatchTool(store, name, args) {
         noResume: Boolean(args.no_resume),
         noPrecedents: Boolean(args.no_precedents),
         blindRound: args.blind_round === true, compact: args.compact === true,
-        dryRun: args.dry_run === true, maxPromptBytes: args.max_prompt_bytes,
-        viaConversationService: Boolean(args.via_conversation_service),
+        dryRun: args.dry_run ?? previewByDefault, maxPromptBytes: args.max_prompt_bytes,
       });
     case "symposion_conclude":
       return store.concludeRoom(args.room_id, {

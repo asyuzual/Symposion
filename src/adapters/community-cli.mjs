@@ -19,12 +19,13 @@ function launch({ command, args, cwd, env, timeoutMs, input }) {
 }
 
 // Narrow the inherited environment. A CLI's own saved login can still incur charges.
-function childEnvironment() {
+function childEnvironment(vendor) {
   const env = {};
   for (const key of ["HOME", "PATH", "USERPROFILE", "SystemRoot", "APPDATA", "LOCALAPPDATA",
     "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "XDG_CONFIG_HOME", "XDG_DATA_HOME"]) {
     if (process.env[key]) env[key] = process.env[key];
   }
+  if (vendor === "deepseek" && process.env.DSH_HOME) env.DSH_HOME = process.env.DSH_HOME;
   return env;
 }
 
@@ -42,7 +43,7 @@ export function communityCli(spec, execute = launch) {
     if (!Array.isArray(argv) || argv.some(x => typeof x !== "string" || x.includes("\0")))
       throw new TypeError(id + ": expected an argv array of strings");
     const { code, stdout, stderr } = await execute({
-      command, args: argv, input: prompt, env: childEnvironment(), cwd: workspace, timeoutMs,
+      command, args: argv, input: spec.encode ? spec.encode(req) : prompt, env: childEnvironment(vendor), cwd: workspace, timeoutMs,
     });
     function quota(resetAt) {
       throw new QuotaExhaustedError(id, id + ": quota exhausted", {

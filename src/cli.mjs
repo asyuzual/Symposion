@@ -1,47 +1,90 @@
+import { runAgentCommand } from "./agent-cli.mjs";
 import { listAdapters, activeIds } from "./adapters/registry.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { SymposionStore, defaultBaseDir } from "./store.mjs";
 import { runDoctor } from "./discovery.mjs";
 import { roomUsage } from "./usage.mjs";
 import { summonIntoRoom, runBlindRound, runRelay } from "./adapters/index.mjs";
-import { startStdioMcpServer } from "./mcp-server.mjs";
-import { createUiServer } from "./ui-server.mjs";
+import { checkClients, checkGuests, efforts, positive } from "./arguments.mjs";
 import { runSetup, runUninstall } from "./setup.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BIN_PATH = path.resolve(__dirname, "..", "bin", "symposion.mjs");
 
-function parseArgs(argv) {
-  const positionals = [];
-  const flags = {};
-  for (let i = 0; i < argv.length; i++) {
-    const token = argv[i];
-    if (token === "--") {
-      positionals.push(...argv.slice(i + 1));
-      break;
-    }
-    if (token.startsWith("--")) {
-      const eq = token.indexOf("=");
-      if (eq !== -1) {
-        flags[token.slice(2, eq)] = token.slice(eq + 1);
-      } else {
-        const key = token.slice(2);
-        const next = argv[i + 1];
-        if (next !== undefined && !next.startsWith("--")) {
-          flags[key] = next;
-          i += 1;
-        } else {
-          flags[key] = true;
-        }
-      }
-    } else {
-      positionals.push(token);
+function options(strings, switches = "") {
+  const result = {};
+  for (const name of strings.split(" ")) if (name) result[name] = { type: "string" };
+  for (const name of switches.split(" ")) if (name) result[name] = { type: "boolean" };
+  return result;
+}
+
+const common = { ...options("home", "json"), help: { type: "boolean", short: "h" } };
+const guest = options("instruction effort access max-prompt-bytes",
+  "dry-run allow-api-fallback allow-claude-via-google allow-g1-credits allow-claude-web");
+const commands = {
+  open: options("port web-origin", "hybrid"),
+  doctor: options("", "no-auth quota"),
+  setup: options("workspace client", "apply remove-legacy-agora no-auth"),
+  uninstall: options("workspace client", "apply include-legacy-agora"),
+  migrate: options("from"),
+  host: options("goal question mode workspace as handle"),
+  join: options("as handle vendor runtime model surface role subscription-mode"),
+  pin: options("note lines label as handle"),
+  claim: options("path as handle note", "release"),
+  post: options("as handle intent message summary to severity handoff resolves resolution-status resolution-note", "blind"),
+  read: options("as handle since", "peek"),
+  blind: { ...guest, ...options("guests between timeout") },
+  summon: { ...guest, ...options("runtime as handle role model timeout", "no-resume no-precedents blind compact via-conversation-service") },
+  relay: { ...guest, ...options("guests between turns", "no-precedents compact directed") },
+  crux: options("kind title detail probe owner as handle"),
+  conclude: options("summary message as handle precedent reopen reopening-condition"),
+  precedents: options("decision reopen reopening-condition workspace room tags as handle status"),
+  resume: options("as handle"),
+};
+commands.init = commands.host;
+commands.ui = commands.open;
+
+function parseCliArgs(args) {
+  // Global flags can precede the command. Reject misplaced options after parsing.
+  const { values: flags, positionals, tokens } = parseArgs({
+    args, options: Object.assign({}, common, ...Object.values(commands)), allowPositionals: true, tokens: true,
+  });
+  const [cmd = "open", roomId, ...extra] = positionals;
+  const seen = new Set();
+  for (const { kind, name, value } of tokens) {
+    if (kind !== "option") continue;
+    if (!Object.hasOwn(common, name) && !Object.hasOwn(commands[cmd] ?? {}, name))
+      throw new Error("Unknown option --" + name + " for " + cmd + ".");
+    if (seen.has(name)) throw new Error("Duplicate flag --" + name);
+    if (value !== undefined && !value.trim()) throw new Error("Empty --" + name);
+    seen.add(name);
+  }
+  if (flags.help) return { positionals, flags };
+  if (["summon", "blind", "relay"].includes(cmd)) {
+    if (!roomId?.trim() || extra.length) throw new Error(cmd + " expects one room ID.");
+    if (cmd === "summon" && !flags.runtime) throw new Error("Missing --runtime.");
+    if (flags.guests && flags.between) throw new Error("Choose --guests or --between.");
+    if (flags.as && flags.handle) throw new Error("Choose --as or --handle.");
+    if (flags.effort && !efforts.includes(flags.effort)) throw new Error("Invalid --effort.");
+    for (const key of ["timeout", "max-prompt-bytes", "turns"]) {
+      if (flags[key] === undefined) continue;
+      flags[key] = positive(flags[key], key, key === "timeout" ? 2147483 : undefined);
     }
   }
+  if (["setup", "uninstall", "doctor", "open", "ui", "mcp"].includes(cmd) && positionals.length > 1)
+    throw new Error(cmd + " takes no positional arguments.");
+  if (flags.client) checkClients(flags.client);
   return { positionals, flags };
+}
+
+function guestSpecs(flags) {
+  const guests = (flags.guests || flags.between || "").split(",").map(s => s.trim());
+  checkGuests(guests);
+  return guests;
 }
 
 function printOut(data, asJson, humanPrinter) {
@@ -53,20 +96,38 @@ function printOut(data, asJson, humanPrinter) {
 }
 
 export async function runCli(argv) {
-  const { positionals, flags } = parseArgs(argv);
+  const agentCommands = ["ask", "describe", "--version", "-v"];
+  if (argv[0] === "--json" && agentCommands.includes(argv[1]))
+    return runAgentCommand([argv[1], "--json", ...argv.slice(2)]);
+  if (agentCommands.includes(argv[0])) return runAgentCommand(argv);
+  if (argv.length === 1 && argv[0] === "--json") return runAgentCommand(["describe", "--json"]);
+  let positionals, flags;
+  try {
+    ({ positionals, flags } = parseCliArgs(argv));
+  } catch (err) {
+    console.error("Error: " + err.message);
+    return 2;
+  }
   // Zero-friction default: running `symposion` with no args opens the local Salon UI
+  if (!positionals.length && flags.json && !flags.help) {
+    console.log(JSON.stringify({ ok: false, error: { message: "Specify the command first. Try describe --json." } }));
+    return 2;
+  }
   const cmd = flags.help ? "help" : positionals[0] || "open";
   const asJson = Boolean(flags.json);
   const baseDir = flags.home ? path.resolve(String(flags.home)) : defaultBaseDir();
   const store = new SymposionStore(baseDir);
   const limits = {
-    dryRun: Boolean(flags["dry-run"]),
+    instruction: flags.instruction || null,
+    effort: flags.effort || null,
+    access: flags.access || "read",
+    timeoutMs: (flags.timeout ?? 180) * 1000,
+    dryRun: flags["dry-run"] === true,
     pureSubscription: flags["allow-api-fallback"] !== true,
     allowClaudeViaGoogle: flags["allow-claude-via-google"] === true,
     allowG1Credits: flags["allow-g1-credits"] === true,
     allowClaudeWeb: flags["allow-claude-web"] === true,
-    maxPromptBytes: flags["max-prompt-bytes"] === undefined ? null :
-      /^\d+$/.test(String(flags["max-prompt-bytes"])) ? Number(flags["max-prompt-bytes"]) : NaN,
+    maxPromptBytes: flags["max-prompt-bytes"] ?? null,
   };
 
   try {
@@ -133,7 +194,7 @@ export async function runCli(argv) {
           baseDir,
           workspace: flags.workspace || process.cwd(),
           client: flags.client || "all",
-          apply: Boolean(flags.apply),
+          apply: flags.apply === true,
           removeLegacyAgora: Boolean(flags["remove-legacy-agora"]),
           checkAuth: !flags["no-auth"],
         });
@@ -156,7 +217,7 @@ export async function runCli(argv) {
         const result = runUninstall({
           workspace: flags.workspace || process.cwd(),
           client: flags.client || "all",
-          apply: Boolean(flags.apply),
+          apply: flags.apply === true,
           includeLegacyAgora: Boolean(flags["include-legacy-agora"]),
         });
         printOut(result, asJson, (r) => {
@@ -353,7 +414,7 @@ export async function runCli(argv) {
           console.log(`  Guests:`);
           for (const p of Object.values(s.participants)) {
             console.log(
-              `    - @${p.handle} (${p.vendor}/${p.model}, cursor=${p.lastSeenSeq}, turns=${p.turns}${p.nativeSessionId ? `, thread=${p.nativeSessionId}` : ""})`
+              `    - @${p.handle} (${p.vendor}/${p.model}, cursor=${p.delivery?.through ?? p.lastSeenSeq}, turns=${p.turns}${p.nativeSessionId ? `, thread=${p.nativeSessionId}` : ""})`
             );
           }
           const r = s.typedResidue;
@@ -382,20 +443,11 @@ export async function runCli(argv) {
 
       case "blind": {
         const roomId = positionals[1];
-        const specs = String(flags.guests || flags.between || "")
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean);
-        const res = await runBlindRound(store, roomId, specs, {
-          instruction: flags.instruction || null,
-          effort: flags.effort || null,
-          access: flags.access || "read",
-          timeoutMs: flags.timeout ? Number.parseInt(String(flags.timeout), 10) * 1000 : 180_000,
-          ...limits,
-        });
+        const specs = guestSpecs(flags);
+        const res = await runBlindRound(store, roomId, specs, limits);
         printOut(res, asJson, (r) => {
           if (limits.dryRun) return console.log(JSON.stringify(r, null, 2));
-          console.log(`Blind Round completed (snapshot seq=${r.snapshotSeq}, zero cross-visibility, zero precedent anchoring):`);
+          console.log(`Blind Round completed (snapshot seq=${r.snapshotSeq}, independent prompts, shared workspace):`);
           for (const item of r.results) {
             if (item.mode === "paused_quota") {
               console.log(`  - @${item.handle}: PAUSED ON QUOTA (${item.reason})`);
@@ -417,10 +469,6 @@ export async function runCli(argv) {
           handle: flags.as || flags.handle || null,
           role: flags.role || null,
           model: flags.model || null,
-          effort: flags.effort || null,
-          access: flags.access || "read",
-          instruction: flags.instruction || null,
-          timeoutMs: flags.timeout ? Number.parseInt(String(flags.timeout), 10) * 1000 : 180_000,
           noResume: Boolean(flags["no-resume"]),
           noPrecedents: Boolean(flags["no-precedents"]),
           blindRound: Boolean(flags.blind),
@@ -467,17 +515,10 @@ export async function runCli(argv) {
 
       case "relay": {
         const roomId = positionals[1];
-        const specs = String(flags.between || flags.guests || "")
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean);
-        const maxTurns = flags.turns === undefined ? 4 : Number(String(flags.turns));
+        const specs = guestSpecs(flags);
         const result = await runRelay(store, roomId, specs, {
-          maxTurns,
+          maxTurns: flags.turns ?? 4,
           directed: flags.directed === true, compact: flags.compact === true,
-          effort: flags.effort || null,
-          access: flags.access || "read",
-          instruction: flags.instruction || null,
           noPrecedents: Boolean(flags["no-precedents"]),
           ...limits,
         });
@@ -580,7 +621,7 @@ export async function runCli(argv) {
           } else {
             for (const item of r.resumed) {
               console.log(
-                `  Resumed @${item.handle} (preserved cursor=${item.lastSeenSeq}, thread=${item.nativeSessionId || "none"})`
+                `  Resumed @${item.handle} (preserved cursor=${item.deliveryThrough ?? item.lastSeenSeq}, thread=${item.nativeSessionId || "none"})`
               );
             }
           }
@@ -589,12 +630,14 @@ export async function runCli(argv) {
       }
 
       case "mcp": {
+        const { startStdioMcpServer } = await import("./mcp-server.mjs");
         await startStdioMcpServer({ baseDir });
         return 0;
       }
 
       case "open":
       case "ui": {
+        const { createUiServer } = await import("./ui-server.mjs");
         const port = flags.port ? Number.parseInt(String(flags.port), 10) : 4321;
         if (flags["web-origin"] && flags.hybrid !== true) throw new Error("--web-origin requires --hybrid");
         if (flags.hybrid === true && port !== 4321) throw new Error("Hybrid requires port 4321");
@@ -654,6 +697,12 @@ An open-source collaboration space for the AI agents you already use.
 
 Usage: symposion [command] [options]
 
+For agents:
+  describe --json                          Inspect commands, outputs and available adapters offline
+  ask --goal "..." --guests codex,claude   Preview independent reviews. Add --run to create a room and call clients
+  ask --help                               Input, workspace, JSON and quota options
+  --version                                Show package version
+
 Getting Started:
   open | ui [--port 4321] [--home DIR] [--hybrid] [--web-origin ORIGIN]     Open the local Editorial Web Salon (default when no command given)
   adapters [--json]                       List supported runtimes and capabilities without running clients
@@ -666,7 +715,7 @@ Banquets & Deliberation:
   host [id] --goal "..." [--mode debate]   Host a new banquet (alias: init)
   banquets | rooms                         List local banquets
   pin <id> <file> [--lines 1-120]          Pin a workspace file zero-copy to the context shelf
-  blind <id> --guests codex,antigravity    Run concurrent Blind Round 1 (zero cross-visibility, zero precedent anchoring)
+  blind <id> --guests codex,antigravity    Run concurrent Blind Round 1 (independent prompts, shared workspace)
   summon <id> --runtime ${activeIds().join("|")} [--as HANDLE] [--model M] [--effort low|medium|high]
   relay <id> --between codex,antigravity --turns 4   Bounded relay with stagnation & quota guardrails
   post <id> --as human --intent proposal --message "..."

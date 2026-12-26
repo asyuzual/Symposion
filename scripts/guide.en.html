@@ -1,0 +1,36 @@
+<div class="opening">
+  <div>
+    <h1>Delete the photo, too?</h1>
+    <p>Posts A and B share a photo. Delete A, then open B. Is the photo still there?</p>
+  </div>
+  <!-- PHOTO -->
+</div>
+
+<p>Symposion lets your agents answer independently before they discuss a question. Start from the CLI, an MCP client or the <a href="https://github.com/asyuzual/Symposion/blob/main/DSH.md">DeepSeek Harness plugin</a>.</p>
+<p><a href="https://github.com/asyuzual/Symposion/releases">Download Symposion</a> and run the demo in the extracted directory. All you need is Node.js 22.13 or later.</p>
+<pre><code>node examples/demo.mjs</code></pre>
+<p>Watch the first two lines. The first attempt leaves B with a broken image. The second finds B still using the file and leaves it alone.</p>
+<p class="note">The conversation is scripted. The tests run on your machine. <a href="https://github.com/asyuzual/Symposion/blob/main/examples/BANQUET.md">Read the exchange</a></p>
+
+<h2>Now add an Undo button.</h2>
+<p>Give people 30 seconds to change their minds. When can you safely delete the file? With Symposion you can ask Codex and Claude in one go. Each gets the question without the other’s reply.</p>
+<pre><code>node bin/symposion.mjs ask --goal "Users have 30 seconds to undo a deletion. When should we delete the photo? Show me a case that could go wrong." --guests codex,claude --json --workspace examples</code></pre>
+<p>Look for <code>"mode":"preview"</code>. Nothing has gone out yet.</p>
+<p>To get both replies, sign in to Codex and Claude Code and add <code>--run</code>. This uses your quota. Both clients can read <code>examples</code> and may send your question and file contents to their providers.</p>
+<p>Once you’ve read both replies in <code>answers</code>, here’s what I’d ask next.</p>
+<blockquote>I clicked Undo at 29 seconds. The server got my request at 31. Do I get my photo back?</blockquote>
+
+<details>
+  <summary>Can they see each other’s replies?</summary>
+  <p>Each client answers on its own. Once both finish, they can read each other’s answers. During the next pass, neither sees the critique the other is writing. Use <code>freeform</code> if you want them to respond in turn.</p>
+  <p>Run another blind round and earlier replies stay in the transcript, out of the new discussion. Both clients still share a directory. Follow-ups can draw on decisions saved in this workspace with a matching tag. Use <code>summon --no-precedents</code> to skip that lookup.</p>
+</details>
+<details>
+  <summary>Can my agent run this?</summary>
+  <p>Yes. Have it inspect the command list below, then preview the same <code>ask</code> request. After a run, <code>markdownPath</code> points to the local transcript.</p>
+  <pre><code>node bin/symposion.mjs describe --json</code></pre>
+  <p>Already using MCP? Preview <code>symposion_blind_round</code> with <code>dry_run: true</code>. Omitting that flag starts a live round on a standard MCP host. The DSH plugin previews by default and needs <code>dry_run: false</code> to invite guests.</p>
+  <p>Already in DeepSeek Harness? <a href="https://github.com/asyuzual/Symposion/blob/main/DSH.md">Install the Symposion plugin</a> and restart DSH Web.</p>
+  <p>Want a second opinion from DeepSeek? On macOS or Linux, install the official npm release of DeepSeek Harness, restart Symposion and select <code>DSH</code>. Check the headless account and billing first. It uses separate credentials by default.</p>
+  <p>Put a trusted, compatible executable in <code>~/.symposion/guests/</code> and invite it by filename. <a href="https://github.com/asyuzual/Symposion/blob/main/ADAPTERS.md">Try the offline example</a>.</p>
+</details>

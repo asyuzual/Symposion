@@ -1,6 +1,7 @@
 import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
 
-export const VERSION = "0.4.0";
+import { readFileSync } from "node:fs";
+export const VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 export const HYBRID_PROTOCOL = 1;
 export const WEB_ORIGIN = "https://symposion.asyuzual.com";
 export const COMPANION_URL = "http://127.0.0.1:4321";

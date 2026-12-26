@@ -2,6 +2,8 @@ const hosted = document.documentElement?.dataset?.hybrid === "1";
 const companionURL = hosted ? document.documentElement.dataset.companion : "";
 let companionToken = "";
 const community = Array.from(document.querySelectorAll("[data-community]"), input=>input.value);
+const isDsh = id => id === "dsh" && !!document.querySelector('[data-community="deepseek"]');
+const dshNote = "DSH headless login is unchecked. API charges may apply.";
 const state = {
   doctor: null,
   rooms: [],
@@ -10,8 +12,8 @@ const state = {
   activeRoomData: null,
   selectedGuests: new Set(),
   activeIntent: "proposal",
+  invitations: new Set(),
   thinkingTimer: null,
-  thinkingStartedAt: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -231,16 +233,26 @@ async function api(path, opts = {}) {
   return data;
 }
 
-// One in-flight write per control. Leave the form intact if the server rejects it.
+// Static form controls are reused across rooms. Track their writes separately.
+const writes = new Map();
 function onWrite(control, action, type="click") {
   control.addEventListener(type, async event => {
     event.preventDefault();
+    const roomId = state.activeRoomId;
+    const version = modalVersion;
     const button = type === "submit" ? control.querySelector('[type="submit"]') : control;
-    if (button.disabled) return;
+    if (!roomId || button.disabled) return;
+    const pending = writes.get(button) || new Set();
+    pending.add(roomId);
+    writes.set(button, pending);
     button.disabled = true;
-    try { await action(); }
-    catch (error) { alert(error.message); }
-    finally { button.disabled = false; }
+    try { await action(roomId, () => roomId === state.activeRoomId && version === modalVersion); }
+    catch (error) { if (roomId === state.activeRoomId) alert(error.message); }
+    finally {
+      pending.delete(roomId);
+      if (!pending.size) writes.delete(button);
+      button.disabled = pending.has(state.activeRoomId);
+    }
   });
 }
 
@@ -264,20 +276,23 @@ function thinkingMarkup(guests, secs) {
 }
 
 function startThinking(guests) {
-  stopThinking();
-  state.thinkingStartedAt = Date.now();
-  const render = () => {
-    const secs = Math.floor((Date.now() - state.thinkingStartedAt) / 1000);
-    $("thinkingArea").innerHTML = thinkingMarkup(guests, secs);
-  };
-  render();
-  state.thinkingTimer = setInterval(render, 1000);
+  const request = { roomId: state.activeRoomId, guests, startedAt: Date.now() };
+  state.invitations.add(request);
+  renderThinking();
+  return request;
 }
 
-function stopThinking() {
-  if (state.thinkingTimer) clearInterval(state.thinkingTimer);
-  state.thinkingTimer = null;
-  if ($("thinkingArea")) $("thinkingArea").innerHTML = "";
+function renderThinking() {
+  const visible = [...state.invitations].filter(r => r.roomId === state.activeRoomId);
+  $("thinkingArea").innerHTML = visible.map(r =>
+    thinkingMarkup(r.guests, Math.floor((Date.now() - r.startedAt) / 1000))
+  ).join("");
+  if (visible.length && state.thinkingTimer === null) {
+    state.thinkingTimer = setInterval(renderThinking, 1000);
+  } else if (!visible.length && state.thinkingTimer !== null) {
+    clearInterval(state.thinkingTimer);
+    state.thinkingTimer = null;
+  }
 }
 
 async function loadDoctor(withQuota = false) {
@@ -318,6 +333,8 @@ function renderCost(){
     $("seatCost").textContent += " Antigravity uses Google quota, including for Claude." + ($("startCredits").checked ? " G1 credits allowed." : " G1 credits off.");
   }
   if (claudeEligible && $("startClaudeWeb").checked) $("seatCost").textContent += " Claude web research allowed.";
+  if ($("optBlindStart").checked && state.selectedGuests.has("dsh") && isDsh("dsh"))
+    $("seatCost").textContent += " " + dshNote;
   $("seatCost").hidden = count === 0;
 }
 $("optBlindStart").addEventListener("change", renderCost);
@@ -337,27 +354,29 @@ function renderGuestPicker() {
     { key: "antigravity", name: "Antigravity", vendor: "google", info: r.antigravity, sub: "Google quota · Default" },
     { key: "claude", name: "Claude", vendor: "anthropic", info: r.claude, sub: "Anthropic · Claude login" },
   ];
-  for (const key of state.selectedGuests) if (!r[key]?.canSummon) state.selectedGuests.delete(key);
+  for (const key of community) cards.push({ key, name: isDsh(key) ? "DSH" : key });
+  const selectable = key => community.includes(key) || r[key]?.canSummon;
+  for (const key of state.selectedGuests) if (!selectable(key)) state.selectedGuests.delete(key);
   renderCost();
   $("guestGrid").innerHTML = cards.map((c) => {
-    const ready = Boolean(c.info?.canSummon);
+    const ready = selectable(c.key);
     const mcpReady = Boolean(c.info?.desktopMcp?.configured || c.info?.desktopMcp?.legacyAgoraConfigured || c.info?.insideSession);
     const selected = state.selectedGuests.has(c.key);
     const symbol = {
       codex: '<path stroke-width="3.3" stroke-linejoin="round" d="m3.4 5.8 3.9 6.6-3.9 6.3M13 18.7h7.8"/>',
       antigravity: '<path d="M2 19C9 19 7 5 12 5s3 14 10 14M9 16l3-5 3 5"/>',
       claude: '<path fill="currentColor" stroke="none" transform="matrix(.375 0 0 .375 -14.25 -11.25)" d="M64 59 44.8 47.5Q42.3 45.9 43.9 43.3Q45.5 41 48.1 42.7L64.8 54.5 53.9 35.8Q51.9 32 55.5 30.6Q58.7 29.4 60.1 33L69.8 54.5 72.8 34Q73.3 31.5 75.7 32Q77.8 32.4 77.4 34.8L74.8 53.7 87.4 38.8Q89.6 36.3 92 38.3Q94.3 40.2 92 43.2L81 57.5 98 55Q100.8 54.6 101 56.8Q101.2 59 98.8 59.4L80.9 62.6 99.2 65.8Q102.2 66.5 101.2 69.2Q100.6 71.4 97.8 70.9L79.3 67.2 94.2 80.1Q95.8 81.7 94.4 83.1Q93.3 84.4 91.4 83L77 71.7 87 85.1Q88.5 87 86.7 88.1Q85.2 89.3 83.7 87.5L72.9 72.1 70.8 91.3Q70.5 94 67.5 93.5Q65.3 93.1 65.6 90.4L68.4 71.1 55.6 88Q54.4 89.5 52.9 88.3Q51.6 87.1 53 85.3L65.3 68.9 48.8 79.1Q46.3 80.7 45.2 78.5Q44 76.5 46.5 75.1L64.2 65 40.4 62.8Q38.3 62.6 38.5 60.7Q38.6 59 40.7 59.1L64.2 61.2Z"/>',
-    }[c.key];
+    }[c.key] || '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>';
     const hint = ready ? (selected ? "Remove " : "Invite ") + c.name : mcpReady ? "Connected via MCP. Open settings" : "Open connection settings";
     return '<button type="button" class="guest-seat' + (selected ? " selected" : "") + (!ready ? " unavailable" : "") +
-      '" data-guest="' + c.key + '" aria-pressed="' + selected + '" title="' + esc(hint) + '">' +
+      '" data-guest="' + esc(c.key) + '" aria-pressed="' + selected + '" title="' + esc(hint) + '">' +
       '<span class="guest-icon"><svg class="initial" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2">' + symbol + '</svg><svg class="tick" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12l5 5L20 6"/></svg></span>' + esc(c.name) + '</button>';
   }).join("");
 
   $("guestGrid").querySelectorAll(".guest-seat").forEach((el) => {
     el.addEventListener("click", () => {
       const k = el.dataset.guest;
-      if (!r[k]?.canSummon) return $("btnOpenSetup").click();
+      if (!selectable(k)) return $("btnOpenSetup").click();
       if (state.selectedGuests.has(k)) state.selectedGuests.delete(k);
       else state.selectedGuests.add(k);
       renderCost();
@@ -468,12 +487,17 @@ function personTint(handle){
   return colorsByGuest.get(name);
 }
 
-function switchDraft(next) {
+function switchRoom(next) {
   if (state.activeRoomId) {
     const body = $("humanBody").value;
     if (body) drafts.set(state.activeRoomId, {body, intent:state.activeIntent});
     else drafts.delete(state.activeRoomId);
   }
+  state.activeRoomId = next;
+  state.activeRoomData = null;
+  modalVersion++;
+  for (const [button, pending] of writes) button.disabled = pending.has(next);
+  renderThinking();
   const draft = drafts.get(next);
   $("humanBody").value = draft?.body || "";
   state.activeIntent = draft?.intent || "proposal";
@@ -483,14 +507,13 @@ function switchDraft(next) {
   updateReply();
 }
 function showWelcome() {
+  roomVersion++;
   $("historyView").hidden=true;
-  switchDraft(null);
+  switchRoom(null);
   $("welcomeStatus").textContent = "";
   globalThis.scrollTo?.(0,0);
   state.selectedGuests.clear();
   renderGuestPicker();
-  state.activeRoomId = null;
-  state.activeRoomData = null;
   $("viewWelcome").style.display = "block";
   $("moreActions").open=false;
   fitQuestion();
@@ -506,7 +529,7 @@ async function openBanquet(roomId, {background=false}={}) {
     globalThis.scrollTo?.(0,0);
   }
   if (state.activeRoomId !== roomId) {
-    switchDraft(roomId);
+    switchRoom(roomId);
     // A question addressed to one room must never be sent in the next.
     for (const field of ["invInstruction","invHandle","invModel","pinTarget","pinLines",
       "cruxTitle","cruxProbe","concludeSummary","concludePrecedent","concludeReopen"]) {
@@ -514,13 +537,11 @@ async function openBanquet(roomId, {background=false}={}) {
     }
     $("invModelSelect").value = "";
     $("invModel").hidden = true;
-    state.activeRoomData = null;
     $("viewBanquet").style.display = "none";
     selectPane("discourse");
     $("moreActions").open=false;
     globalThis.scrollTo?.(0,0);
   }
-  state.activeRoomId = roomId;
   $("viewWelcome").style.display = "none";
   let data;
   try {
@@ -562,11 +583,11 @@ function renderBanquet(data) {
   if (room.status === "paused_quota" || paused.length > 0) {
     $("folioBanner").innerHTML =
       '<div class="banner"><div><strong>Paused on subscription quota</strong> — ' +
-      paused.map((p) => "@" + esc(p.handle) + " preserved at #" + p.lastSeenSeq + (p.quotaState?.resetAt ? " (reset " + esc(p.quotaState.resetAt) + ")" : "")).join("; ") +
+      paused.map((p) => "@" + esc(p.handle) + " preserved at #" + esc(p.delivery?.through ?? p.lastSeenSeq) + (p.quotaState?.resetAt ? " (reset " + esc(p.quotaState.resetAt) + ")" : "")).join("; ") +
       '</div><button class="btn btn-sm" id="btnResumeQuota">Resume after reset</button></div>';
     onWrite($("btnResumeQuota"), async () => {
       await api("/api/rooms/" + encodeURIComponent(room.id) + "/resume", { method: "POST", body: JSON.stringify({}) });
-      await openBanquet(room.id);
+      await openBanquet(room.id,{background:true});
     });
   } else {
     $("folioBanner").innerHTML = "";
@@ -605,10 +626,14 @@ function renderBanquet(data) {
   renderNotebook(room,messages,matchingPrecedents||[]);
 }
 
+function openCruxes(items = []) {
+  return items.filter(c => c.status === "open");
+}
+
 function renderNotebook(room,messages,related){
   const ledger=room.ledger||{};
   const questions=ledger.cruxes||[];
-  const pending=questions.filter(c=>c.status==="open");
+  const pending=openCruxes(questions);
   const resolved=questions.filter(c=>c.status!=="open");
   const tests=resolved.filter(c=>c.kind!=="value_fork");
   const objections=ledger.objections||[];
@@ -700,8 +725,9 @@ function renderNotebook(room,messages,related){
   $("guestCount").textContent=guests.length;
   $("marginaliaGuests").innerHTML=guests.map(g=>{
     const model=g.model&&g.model!=="unknown"&&g.model!=="human"?g.model:"";
+    const seen=g.delivery?.through ?? g.lastSeenSeq;
     return '<div class="note-person"><span data-tone-name="'+personTint(g.handle)+'">'+esc(g.handle==="human"?"You":g.handle)+'</span>'+
-      '<span>'+esc([model,label(g.turns||0,"turn"),g.lastSeenSeq?"Seen #"+g.lastSeenSeq:""].filter(Boolean).join(" · "))+'</span></div>';
+      '<span>'+esc([model,label(g.turns||0,"turn"),seen?"Seen #"+seen:""].filter(Boolean).join(" · "))+'</span></div>';
   }).join("");
   const notes=(messages||[]).map((m,i)=>({m,i})).filter(({m})=>m.intent==="fyi"||m.intent==="note");
   $("pinGroup").hidden=!pins.length&&!notes.length;
@@ -721,18 +747,18 @@ function renderNotebook(room,messages,related){
 
 }
 $("btnMorePins").addEventListener("click",()=>openModal("modalPin"));
-onWrite($("resolutionForm"),async()=>{
+onWrite($("resolutionForm"),async(roomId,isCurrent)=>{
   const {room,crux}=$("resolutionForm").dataset;
   const c=state.activeRoomData?.room?.ledger?.cruxes?.find(item=>item.id===crux);
   const resolution=$("resolveAnswer").value.trim();
-  if(!resolution||room!==state.activeRoomId||!c||c.status!=="open")return;
+  if(!resolution||room!==roomId||!c||c.status!=="open")return;
   const fork=c.kind==="value_fork";
   await api("/api/rooms/"+encodeURIComponent(room)+"/cruxes/"+encodeURIComponent(crux)+"/resolve",{
     method:"POST",body:JSON.stringify({resolution,status:fork?"decided":"probed"})
   });
-  closeModal("modalResolve");
-  if(state.activeRoomId!==room)return;
-  await openBanquet(room);
+  if(isCurrent() && $("resolveAnswer").value.trim()===resolution)closeModal("modalResolve");
+  await openBanquet(room,{background:true});
+  if(!isCurrent() || $("resolveAnswer").value.trim()!==resolution)return;
   if(!fork)$("testGroup").open=true;
   const target=fork?$("noteDecisions"):$("testGroup");
   target.tabIndex=-1;
@@ -741,8 +767,9 @@ onWrite($("resolutionForm"),async()=>{
 },"submit");
 
 // Modals
-let returnTo;
+let returnTo, modalVersion=0;
 function openModal(id) {
+  modalVersion++;
   returnTo=document.activeElement;
   $(id).classList.add("open");
   $(id).querySelector?.('input[type="radio"]:checked,input[type="text"],input[type="checkbox"],textarea,button')?.focus({preventScroll:true});
@@ -850,6 +877,8 @@ $("btnTakeSeat").addEventListener("click", async () => {
   $("startClaudeWeb").checked = false;
   renderCost();
   $("btnTakeSeat").disabled = true;
+  const version = roomVersion;
+  let created;
   try {
     const { room } = await api("/api/rooms", {
       method: "POST",
@@ -866,57 +895,37 @@ $("btnTakeSeat").addEventListener("click", async () => {
         body: JSON.stringify({ kind: "file", target: pinFile }),
       });
     }
-    $("newGoal").value = "";
+    if (version !== roomVersion || !$("historyView").hidden) return;
+    if ($("newGoal").value.trim() === goal) $("newGoal").value = "";
+    if ($("newPinFile").value.trim() === pinFile) $("newPinFile").value = "";
     fitQuestion();
-    $("newPinFile").value = "";
+    created = room.id;
     await openBanquet(room.id);
-
-    const guests = requestedGuests;
-    if (guests.length > 0) {
-      if (state.activeRoomId !== room.id) return;
-      startThinking(guests);
-      try {
-        await inviteBlind("/api/rooms/" + encodeURIComponent(room.id) + "/blind", {
-          method: "POST",
-          body: JSON.stringify({ guests, effort: "low", allowG1Credits, allowClaudeWeb }),
-        });
-      } finally {
-        stopThinking();
-        if (state.activeRoomId === room.id) await openBanquet(room.id,{background:true});
-      }
-    }
   } catch (err) {
-    if (state.activeRoomId) alert(err.message);
-    else $("welcomeStatus").textContent = err.message;
+    if (version === roomVersion) $("welcomeStatus").textContent = err.message;
+    return;
   } finally {
     $("btnTakeSeat").disabled = false;
+  }
+  if (requestedGuests.length && created === state.activeRoomId) {
+    await inviteBlind(requestedGuests, allowG1Credits, allowClaudeWeb);
   }
 });
 
 // Human speak
-$("btnPostHuman").addEventListener("click", async () => {
-  if (!state.activeRoomId) return;
-  const target = state.activeRoomId;
-  if ($("btnPostHuman").disabled) return;
+onWrite($("btnPostHuman"), async target => {
   const original = $("humanBody").value;
   const body = original.trim();
   if (!body) return;
-  $("btnPostHuman").disabled = true;
-  try {
-    await api("/api/rooms/" + encodeURIComponent(state.activeRoomId) + "/messages", {
-      method: "POST",
-      body: JSON.stringify({ from: "human", intent: state.activeIntent, body }),
-    });
-    if (drafts.get(target)?.body === original) drafts.delete(target);
-    if (target === state.activeRoomId) {
-      if ($("humanBody").value === original) $("humanBody").value = "";
-      await openBanquet(target,{background:true});
-    }
-  } catch (err) {
-    alert(err.message);
-  } finally {
-    $("btnPostHuman").disabled = false;
-  }
+  const intent = state.activeIntent;
+  await api("/api/rooms/" + encodeURIComponent(target) + "/messages", {
+    method: "POST",
+    body: JSON.stringify({ from: "human", intent, body }),
+  });
+  const draft = drafts.get(target);
+  if (draft?.body === original && draft.intent === intent) drafts.delete(target);
+  if (target === state.activeRoomId && $("humanBody").value === original && state.activeIntent === intent) $("humanBody").value = "";
+  await openBanquet(target,{background:true});
 });
 
 // Invite Guest Modal
@@ -940,6 +949,18 @@ async function loadModelChoices(refresh = false) {
   if (modelRuntime !== runtime) {
     modelRuntime = runtime;
     renderModelChoices([]);
+  }
+  $("invModelSelect").disabled = isDsh(runtime);
+  if (isDsh(runtime)) {
+    $("invModel").value = $("invModelSelect").value = "";
+    $("invModel").hidden = $("invModelRefresh").disabled = true;
+    $("invModelStatus").textContent = "Uses the model in your DSH headless profile.";
+    return;
+  }
+  if (community.includes(runtime)) {
+    $("invModelStatus").textContent = "Use the guest default or enter a model ID.";
+    $("invModelRefresh").disabled = true;
+    return;
   }
   $("invModelStatus").textContent = "Checking client models…";
   $("invModelRefresh").disabled = true;
@@ -968,7 +989,7 @@ function showRoute() {
   if (rt !== "antigravity") $("invCredits").checked = false;
   $("invClaudeWebRow").hidden = rt !== "claude";
   if (rt !== "claude") $("invClaudeWeb").checked = false;
-  $("invRoute").textContent = community.includes(rt)
+  $("invRoute").textContent = isDsh(rt) ? dshNote : community.includes(rt)
     ? (rt === "echo" ? "Local demo with scripted replies." : "Community CLI. Check your client login and billing before inviting.")
     : rt === "antigravity"
     ? "Uses Google quota, including for Claude."
@@ -1016,34 +1037,46 @@ $("btnConfirmInvite").addEventListener("click", async () => {
   $("invClaudeWeb").checked = false;
   const compact = $("invCompact").checked;
   closeModal("modalInvite");
-  startThinking([handle || runtime]);
-  try {
-    const result = await api("/api/rooms/" + encodeURIComponent(state.activeRoomId) + "/summon", {
-      method: "POST",
-      body: JSON.stringify({ runtime, handle, model, instruction, blindRound, noPrecedents, compact, allowClaudeViaGoogle: cross, allowG1Credits, allowClaudeWeb, effort: model ? null : "low" }),
-    });
-    if (result.mode === "paused_quota") alert("Quota paused. No other client was used.");
-    else if ($("invInstruction").value.trim() === instruction) $("invInstruction").value = "";
-  } catch (err) {
-    alert(err.message);
-  } finally {
-    stopThinking();
-    if (state.activeRoomId) await openBanquet(state.activeRoomId,{background:true});
-  }
+  await inviteGuests([handle || runtime], "summon", {
+    runtime, handle, model, instruction, blindRound, noPrecedents, compact,
+    allowClaudeViaGoogle: cross, allowG1Credits, allowClaudeWeb, effort: model ? null : "low",
+  });
 });
 
-async function inviteBlind(url, options) {
-  const response = await api(url, options);
-  const problems = response.errors.map(x => x.error);
-  for (const x of response.results) if (x.mode === "paused_quota") problems.push("@" + x.handle + " quota paused.");
-  if (problems.length) alert(problems.join("\n"));
+function inviteBlind(guests, allowG1Credits, allowClaudeWeb) {
+  return inviteGuests(guests, "blind", { guests, effort: "low", allowG1Credits, allowClaudeWeb });
+}
+
+async function inviteGuests(guests, route, body) {
+  const request = startThinking(guests);
+  const version = modalVersion;
+  try {
+    const result = await api("/api/rooms/" + encodeURIComponent(request.roomId) + "/" + route, {
+      method: "POST", body: JSON.stringify(body),
+    });
+    if (request.roomId !== state.activeRoomId) return;
+    if (route === "blind") {
+      const problems = result.errors.map(x => x.error);
+      for (const x of result.results) if (x.mode === "paused_quota") problems.push("@" + x.handle + " quota paused.");
+      if (problems.length) alert(problems.join("\n"));
+    } else if (result.mode === "paused_quota") alert("Quota paused. No other client was used.");
+    else if (version === modalVersion && $("invInstruction").value.trim() === body.instruction) $("invInstruction").value = "";
+  } catch (err) {
+    if (request.roomId === state.activeRoomId) alert(err.message);
+  } finally {
+    state.invitations.delete(request);
+    if (request.roomId === state.activeRoomId) {
+      renderThinking();
+      await openBanquet(request.roomId,{background:true});
+    }
+  }
 }
 // Run Blind Round button
 $("btnRunBlind").addEventListener("click", () => {
   if (!state.activeRoomId) return;
   const clients = [["codex","OpenAI · Codex"],["claude","Anthropic · Claude Code"],
     ["antigravity","Google · Antigravity (Default)"]].filter(([k]) => state.doctor?.runtimes?.[k]?.canSummon);
-  for (const id of community) clients.push([id, id === "echo" ? "echo · local demo" : id + " (community)"]);
+  for (const id of community) clients.push([id, isDsh(id) ? "DeepSeek · " + dshNote : id === "echo" ? "echo · local demo" : id + " (community)"]);
   $("blindChoices").innerHTML = clients.map(([key, label]) =>
     '<label class="check-inline" style="display:flex;margin-bottom:12px"><input type="checkbox" value="' +
     esc(key) + '" /><span>' + esc(label) + '</span></label>').join("") || "No ready CLIs. Use Invite a guest to join through MCP.";
@@ -1078,18 +1111,7 @@ $("btnConfirmBlind").addEventListener("click", async () => {
   $("blindClaudeWeb").checked = false;
   $("btnConfirmBlind").disabled = true;
   closeModal("modalBlind");
-  startThinking(guests);
-  try {
-    await inviteBlind("/api/rooms/" + encodeURIComponent(state.activeRoomId) + "/blind", {
-      method: "POST",
-      body: JSON.stringify({ guests, effort: "low", allowG1Credits, allowClaudeWeb }),
-    });
-  } catch (err) {
-    alert(err.message);
-  } finally {
-    stopThinking();
-    if (state.activeRoomId) await openBanquet(state.activeRoomId,{background:true});
-  }
+  await inviteBlind(guests, allowG1Credits, allowClaudeWeb);
 });
 
 // Conclude Modal
@@ -1098,76 +1120,46 @@ $("btnConcludeModal").addEventListener("click", () => {
   const res = state.activeRoomData.room.typedResidue || {};
   $("concludeResidueSummary").innerHTML =
     "<strong>Still open</strong> " +
-    (res.valueForks?.length || 0) + " decisions · " +
-    (res.empiricalProbes?.length || 0) + " tests · " +
+    openCruxes(res.valueForks).length + " decisions · " +
+    openCruxes(res.empiricalProbes).length + " tests · " +
     (res.openObjections?.length || 0) + " Open Objection(s) · " +
     (res.unverifiedAgreements?.length || 0) + " Agreed (unverified)";
   openModal("modalConclude");
 });
 
-onWrite($("btnConfirmConclude"), async () => {
-  if (!state.activeRoomId) return;
-  const summary = $("concludeSummary").value.trim();
-  const decision = $("concludePrecedent").value.trim();
-  const reopeningCondition = $("concludeReopen").value.trim();
-  await api("/api/rooms/" + encodeURIComponent(state.activeRoomId) + "/conclude", {
-    method: "POST",
-    body: JSON.stringify({
-      summary,
-      precedent: decision ? { decision, reopeningCondition } : null,
-    }),
+// A slow response must not dismiss a reopened dialog or erase a new draft.
+function saveModal(button, modal, route, fields, payload) {
+  onWrite($(button), async (roomId, isCurrent) => {
+    const values = fields.map(id => $(id).value);
+    const body = payload(...values.map(value => value.trim()));
+    if (!body) return;
+    await api("/api/rooms/" + encodeURIComponent(roomId) + "/" + route, {
+      method: "POST", body: JSON.stringify(body),
+    });
+    if (isCurrent() && fields.every((id, i) => $(id).value === values[i])) {
+      for (const id of fields) $(id).value = "";
+      closeModal(modal);
+    }
+    if (route === "conclude") await loadRoomsAndPrecedents();
+    await openBanquet(roomId,{background:true});
   });
-  closeModal("modalConclude");
-  $("concludeSummary").value = "";
-  $("concludePrecedent").value = "";
-  $("concludeReopen").value = "";
-  await loadRoomsAndPrecedents();
-  await openBanquet(state.activeRoomId,{background:true});
-});
+}
+
+saveModal("btnConfirmConclude", "modalConclude", "conclude",
+  ["concludeSummary","concludePrecedent","concludeReopen"], (summary, decision, reopeningCondition) => ({
+    summary, precedent: decision ? { decision, reopeningCondition } : null,
+  }));
 
 // Add Crux Modal
 $("btnAddCrux").addEventListener("click", () => openModal("modalCrux"));
-onWrite($("btnSaveCrux"), async () => {
-  if (!state.activeRoomId) return;
-  const title = $("cruxTitle").value.trim();
-  if (!title) return;
-  await api("/api/rooms/" + encodeURIComponent(state.activeRoomId) + "/cruxes", {
-    method: "POST",
-    body: JSON.stringify({
-      kind: $("cruxKind").value,
-      title,
-      probe: $("cruxProbe").value.trim() || null,
-    }),
-  });
-  $("cruxTitle").value = "";
-  $("cruxProbe").value = "";
-  closeModal("modalCrux");
-  await openBanquet(state.activeRoomId,{background:true});
-});
+saveModal("btnSaveCrux", "modalCrux", "cruxes", ["cruxTitle","cruxProbe"], (title, probe) =>
+  title && { kind: $("cruxKind").value, title, probe: probe || null });
 
 // Pin Modal
 $("btnPinModal").addEventListener("click", () => openModal("modalPin"));
-onWrite($("btnSavePin"), async () => {
-  if (!state.activeRoomId) return;
-  const target = $("pinTarget").value.trim();
-  if (!target) return;
-  try {
-    await api("/api/rooms/" + encodeURIComponent(state.activeRoomId) + "/pin", {
-      method: "POST",
-      body: JSON.stringify({
-        kind: $("pinKind").value,
-        target,
-        note: $("pinKind").value === "note" ? target : null,
-        lines: $("pinLines").value.trim() || null,
-      }),
-    });
-    $("pinTarget").value = "";
-    $("pinLines").value = "";
-    closeModal("modalPin");
-    if (state.activeRoomId) await openBanquet(state.activeRoomId,{background:true});
-  } catch (err) {
-    alert(err.message);
-  }
+saveModal("btnSavePin", "modalPin", "pin", ["pinTarget","pinLines"], (target, lines) => {
+  const kind = $("pinKind").value;
+  return target && { kind, target, note: kind === "note" ? target : null, lines: lines || null };
 });
 
 // Show the plan before offering to modify desktop settings.
@@ -1468,8 +1460,8 @@ else {
       for (const id of adapters.ids) {
         if (!/^[a-z0-9_-]{1,64}$/.test(id) || community.includes(id)) continue;
         const label = document.createElement("label"), input = document.createElement("input"), span = document.createElement("span");
-        label.className="choice";input.type="radio";input.name="invRuntime-pick";input.value=id;input.dataset.community="";
-        span.textContent=id+" (community)";label.append(input,span);group.append(label);community.push(id);
+        label.className="choice";input.type="radio";input.name="invRuntime-pick";input.value=id;input.dataset.community=adapters.vendors?.[id] || "";
+        span.textContent=input.dataset.community==="deepseek"?"DeepSeek (DSH)":id+" (community)";label.append(input,span);group.append(label);community.push(id);
       }
       document.documentElement.dataset.paired="1";
       $("hybridGate").hidden=true;

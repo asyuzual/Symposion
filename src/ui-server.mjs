@@ -10,12 +10,26 @@ import { runDoctor } from "./discovery.mjs";
 import { usageSummary } from "./usage.mjs";
 import { summonIntoRoom, runBlindRound } from "./adapters/index.mjs";
 import { runSetup } from "./setup.mjs";
+import { checkArguments, checkClients, efforts } from "./arguments.mjs";
 import { renderSalonHtml } from "./ui-page.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BIN_PATH = path.resolve(__dirname, "..", "bin", "symposion.mjs");
 
 const ALLOWED_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+const flag = { type: "boolean" };
+const text = { type: "string" };
+const optionalText = { ...text, nullable: true };
+const guestFields = {
+  instruction: optionalText, effort: { ...optionalText, enum: efforts }, access: { ...text, enum: ["read", "edit"] },
+  dryRun: flag, maxPromptBytes: { type: "integer", minimum: 1 }, allowG1Credits: flag, allowClaudeWeb: flag,
+};
+const summonFields = {
+  ...guestFields, runtime: text, handle: optionalText, role: optionalText, model: optionalText,
+  noResume: flag, noPrecedents: flag, blindRound: flag, compact: flag,
+  viaConversationService: flag, allowClaudeViaGoogle: flag,
+};
 
 function isAllowedHostHeader(hostHeader) {
   if (!hostHeader) return false;
@@ -150,7 +164,8 @@ export function createUiServer({ baseDir = defaultBaseDir(), port = 4321, hybrid
           pairing.revoke(); sendJson(res, 200, { ok: true }); return;
         }
         if (req.method === "GET" && pathname === "/api/hybrid/adapters") {
-          sendJson(res, 200, { ids: listAdapters().filter(a => a.kind === "community" && a.enabled).map(a => a.id) }); return;
+          const guests = listAdapters().filter(a => a.kind === "community" && a.enabled);
+          sendJson(res, 200, { ids: guests.map(a => a.id), vendors: Object.fromEntries(guests.map(a => [a.id, a.vendor])) }); return;
         }
         if (pathname === "/api/events") {
           sendJson(res, 405, { error: "Use authenticated polling" }); return;
@@ -196,8 +211,10 @@ export function createUiServer({ baseDir = defaultBaseDir(), port = 4321, hybrid
       }
 
       if (req.method === "POST" && pathname === "/api/models") {
-        const { runtime, refresh } = await readJsonBody(req, 4096);
-        if (typeof runtime !== "string" || !/^[a-z0-9_-]{1,64}$/.test(runtime)) {
+        const body = await readJsonBody(req, 4096);
+        checkArguments(body, { properties: { runtime: text, refresh: flag }, required: ["runtime"] });
+        const { runtime, refresh } = body;
+        if (!/^[a-z0-9_-]{1,64}$/.test(runtime)) {
           sendJson(res, 400, { error: "Invalid runtime" });
           return;
         }
@@ -207,15 +224,11 @@ export function createUiServer({ baseDir = defaultBaseDir(), port = 4321, hybrid
 
       if (req.method === "POST" && pathname === "/api/setup") {
         const body = await readJsonBody(req);
-        const result = runSetup({
-          binPath: BIN_PATH,
-          baseDir: store.baseDir,
-          workspace: body.workspace || process.cwd(),
-          client: body.client || "all",
-          apply: Boolean(body.apply),
-          removeLegacyAgora: Boolean(body.removeLegacyAgora),
-          checkAuth: body.checkAuth !== false,
+        checkArguments(body, {
+          properties: { workspace: text, client: text, apply: flag, removeLegacyAgora: flag, checkAuth: flag },
         });
+        if (body.client) checkClients(body.client);
+        const result = runSetup({ ...body, binPath: BIN_PATH, baseDir: store.baseDir });
         sendJson(res, 200, result);
         return;
       }
@@ -377,25 +390,8 @@ export function createUiServer({ baseDir = defaultBaseDir(), port = 4321, hybrid
       if (req.method === "POST" && summonMatch) {
         const roomId = summonMatch[1];
         const body = await readJsonBody(req);
-        const result = await summonIntoRoom(store, roomId, {
-          runtime: body.runtime,
-          handle: body.handle || null,
-          role: body.role || null,
-          model: body.model || null,
-          effort: body.effort || null,
-          access: body.access || "read",
-          instruction: body.instruction || null,
-          noResume: Boolean(body.noResume),
-          noPrecedents: Boolean(body.noPrecedents),
-          blindRound: Boolean(body.blindRound),
-          pureSubscription: true,
-          dryRun: body.dryRun === true, maxPromptBytes: body.maxPromptBytes,
-          allowG1Credits: body.allowG1Credits === true,
-          allowClaudeWeb: body.allowClaudeWeb === true,
-          viaConversationService: Boolean(body.viaConversationService),
-          compact: body.compact === true,
-          allowClaudeViaGoogle: body.allowClaudeViaGoogle === true,
-        });
+        checkArguments(body, { properties: summonFields, required: ["runtime"] });
+        const result = await summonIntoRoom(store, roomId, { ...body, pureSubscription: true });
         broadcast("room_updated", { roomId });
         sendJson(res, 200, result);
         return;
@@ -405,15 +401,9 @@ export function createUiServer({ baseDir = defaultBaseDir(), port = 4321, hybrid
       if (req.method === "POST" && blindMatch) {
         const roomId = blindMatch[1];
         const body = await readJsonBody(req);
-        const result = await runBlindRound(store, roomId, body.guests || [], {
-          instruction: body.instruction || null,
-          effort: body.effort || null,
-          access: body.access || "read",
-          pureSubscription: true,
-          dryRun: body.dryRun === true, maxPromptBytes: body.maxPromptBytes,
-          allowG1Credits: body.allowG1Credits === true,
-          allowClaudeWeb: body.allowClaudeWeb === true,
-        });
+        checkArguments(body, { properties: { ...guestFields, guests: { type: "array" } }, required: ["guests"] });
+        const { guests, ...options } = body;
+        const result = await runBlindRound(store, roomId, guests, { ...options, pureSubscription: true });
         broadcast("room_updated", { roomId });
         sendJson(res, 200, result);
         return;

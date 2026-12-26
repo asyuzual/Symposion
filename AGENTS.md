@@ -2,6 +2,8 @@
 
 Welcome to **Symposion** (*Save a seat for Socrates.*). This file gives AI coding agents everything needed to understand, test, and safely extend the repository without prior conversation context.
 
+For running independent reviews, see [the agent skill](./skill/SKILL.md) and [the CLI and stdio MCP reference](./USAGE.md). The preview and execution contract lives in [src/agent-cli.mjs](./src/agent-cli.mjs) and [test/ask.test.mjs](./test/ask.test.mjs). For the optional static guides, see [test/guide.test.mjs](./test/guide.test.mjs) and [the release checklist](./RELEASE.md).
+
 ---
 
 ## Repository Map
@@ -20,8 +22,10 @@ symposion/
 │   ├── salon.html                # Quiet page template
 │   ├── salon.css                 # Responsive styles and embedded font
 │   ├── salon.js                  # Browser events and loopback API calls
+│   ├── arguments.mjs             # Shared input checks for client launches and setup
 │   ├── cli.mjs                   # CLI router and human/JSON formatters
 │   └── adapters/
+│       ├── discussion.mjs        # Visibility bounds for openings and peer review
 │       ├── index.mjs             # Delta prompt composer, Blind Round, Delayed Precedents, Relay
 │       ├── antigravity.mjs       # `agy -p --conversation <id>` + ConversationService fallback
 │       ├── codex.mjs             # `codex exec` / `codex exec resume` (thread-cumulative tokens)
@@ -36,11 +40,11 @@ symposion/
 
 ## Adapter contributions
 
-See [ADAPTERS.md](./ADAPTERS.md). Native and community clients share the contract in `src/adapters/contract.mjs`. New client specifications belong in `src/adapters/community.mjs`. Keep the shared fixtures offline and run `npm run test:adapters` before the full suite.
+See [ADAPTERS.md](./ADAPTERS.md). Native and community clients share the contract in `src/adapters/contract.mjs`. For stateless JSON guests, use the personal guest directory or `SYMPOSION_AGENTS` and [the example](./examples/guest.mjs). Client-specific parsers belong in `src/adapters/community.mjs`. Keep the shared fixtures offline and run `npm run test:adapters` before the full suite.
 
-## v0.3 paths
+## Turn handling
 
-- `src/usage.mjs` checks client routes, leases each handle and joins local attempts to published message receipts.
+- `src/usage.mjs` checks client routes, separates read turns from blind intake and edits and joins local attempts to published message receipts.
 - `test/efficiency.test.mjs` exercises these behaviors offline. Never use a real client in a unit test.
 - `scripts/replay-folio.mjs` counts bytes locally. The older CLI benchmark makes real model calls.
 - Do not restore automatic MCP approval for tools that launch clients. Keep native delivery independent of manual reads.
@@ -62,7 +66,7 @@ See [ADAPTERS.md](./ADAPTERS.md). Native and community clients share the contrac
    - Surface 429/usage-limit failures as `QuotaExhaustedError` so `paused_quota` preserves cursor and `nativeSessionId`.
 4. **Anti-Anchoring Guarantee:**
    - `runBlindRound()` and `blindRound: true` must **never** leak peer Round 1 messages or inject prior precedents.
-   - Delayed Precedent Recall runs *only* on post-blind turns when `!noPrecedents`.
+   - Delayed Precedent Recall runs *only* on post-blind turns when `!noPrecedents` and an explicit tag matches in the same workspace.
 5. **OpenAI JSON Schema Strictness (`STRUCTURED_RESPONSE_SCHEMA`):**
    - Every object in `STRUCTURED_RESPONSE_SCHEMA` must have `additionalProperties: false` and list all properties in `required`, or `codex exec --output-schema` will reject the turn.
 6. **Hybrid Security:** Only enable hosted CORS with explicit `--hybrid`; exact configured origin, loopback Host validation, expiring one-use pairing code and in-memory bearer required for every hosted data/action request. Never add wildcard CORS, bind publicly, put tokens in URLs/storage, or auto-deploy Pages. Treat the configured origin as privileged.

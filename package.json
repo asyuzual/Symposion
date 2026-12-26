@@ -1,8 +1,11 @@
 {
   "name": "symposion",
-  "version": "0.4.0",
-  "description": "Local multi-agent code review for Codex, Claude Code and Google Antigravity. Collect independent reviews, challenge fixes and export decisions to Markdown.",
+  "version": "0.4.1-rc.5",
+  "description": "Local CLI and MCP server for independent AI reviews with Codex, Claude Code, Antigravity and DeepSeek Harness. Compare objections and save decisions in Markdown.",
   "type": "module",
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" }
+  },
   "bin": {
     "symposion": "./bin/symposion.mjs"
   },
@@ -14,7 +17,7 @@
     "test": "node --test test/*.test.mjs",
     "doctor": "node bin/symposion.mjs doctor",
     "demo": "node examples/demo.mjs",
-    "test:adapters": "node --test test/adapters.test.mjs",
+    "test:adapters": "node --test test/adapters.test.mjs test/external.test.mjs test/dsh.test.mjs",
     "companion": "node bin/symposion.mjs open --hybrid",
     "companion:install": "node scripts/install-companion.mjs --apply",
     "companion:uninstall": "node scripts/install-companion.mjs --uninstall --apply",
@@ -26,15 +29,23 @@
     "claude-code",
     "codex",
     "google-antigravity",
+    "deepseek-harness",
+    "dsh-plugin",
     "mcp",
     "mcp-server",
     "local-first",
     "ai-agents",
     "developer-tools",
-    "markdown"
+    "markdown",
+    "cli",
+    "independent-review",
+    "multi-model"
   ],
   "license": "MIT",
   "files": [
+    "cordis.patch.yml",
+    "README.zh-CN.md",
+    "DSH.md",
     "bin/",
     "src/",
     "skill/",
@@ -48,5 +59,13 @@
     "AGENTS.md",
     "LICENSE",
     "HYBRID.md"
-  ]
+  ],
+  "homepage": "https://symposion.asyuzual.com/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/asyuzual/Symposion.git"
+  },
+  "bugs": {
+    "url": "https://github.com/asyuzual/Symposion/issues"
+  }
 }

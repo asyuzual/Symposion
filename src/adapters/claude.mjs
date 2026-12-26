@@ -3,7 +3,7 @@ import { discoverClaudeBinary, PAID_API_KEY_VARS } from "../discovery.mjs";
 import { detectQuotaError, QuotaExhaustedError } from "./quota.mjs";
 
 function cleanClaudeEnv(baseEnv = process.env, { pureSubscription = true } = {}) {
-  const env = { ...baseEnv };
+  const { SYMPOSION_AGENTS, ...env } = baseEnv;
   for (const key of Object.keys(env)) {
     if (
       key.startsWith("ANTIGRAVITY_") ||

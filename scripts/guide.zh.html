@@ -1,0 +1,36 @@
+<div class="opening">
+  <div>
+    <h1>删了帖子，照片呢？</h1>
+    <p>两篇帖子共用一张照片。删掉 A，再打开 B。图还在吗？</p>
+  </div>
+  <!-- PHOTO -->
+</div>
+
+<p>会饮让你的 Agent 先各自回答，再一起讨论。可以从命令行、MCP 客户端或 <a href="https://github.com/asyuzual/Symposion/blob/main/DSH.md">DeepSeek Harness 插件</a>发起。</p>
+<p><a href="https://github.com/asyuzual/Symposion/releases">下载会饮</a>，解压后在目录里跑一下这个例子。需要 Node.js 22.13 或更高版本，无需登录。</p>
+<pre><code>node examples/demo.mjs</code></pre>
+<p>看终端里的前两行。头一回，B 的照片没了。第二回，程序先查了查还有谁在用这张图。查到了 B，照片就留下了。</p>
+<p class="note">对话是预先写好的，测试在你电脑上跑。<a href="https://github.com/asyuzual/Symposion/blob/main/examples/BANQUET.md">看讨论原文</a></p>
+
+<h2>要是还能撤销呢？</h2>
+<p>给删帖加个撤销按钮，刚才的办法还管用吗？用会饮同时问问 Codex 和 Claude，让它们先各想各的。</p>
+<pre><code>node bin/symposion.mjs ask --goal "删帖后有 30 秒可以撤销。照片什么时候删？举一个会出错的例子。" --guests codex,claude --json --workspace examples</code></pre>
+<p>这一步只预览。看到 <code>"mode":"preview"</code>，说明问题还没发出去。</p>
+<p>要听到回答，先登录 Codex 和 Claude Code，再给原命令加上 <code>--run</code>。这会消耗额度。两个客户端都能读取 <code>examples</code>，也可能把问题和文件内容发给各自的服务商。</p>
+<p>两份回答都在 <code>answers</code> 里。读完以后，我还想追问一句。</p>
+<blockquote>第 29 秒点了撤销，第 31 秒服务器才收到。照片还在吗？</blockquote>
+
+<details>
+  <summary>它们能看到彼此的答案吗？</summary>
+  <p>两边先各自作答，都结束后才能读到对方的答案。接下来互评时，后说的人也看不到对方刚写的那条质疑。想让他们接着对方的话聊，用 <code>freeform</code>。</p>
+  <p>重开盲评，旧发言留在记录里，不会发给模型。两边仍能读同一目录。追问时，只有同一目录里标签匹配的决定才会被引用。给 <code>summon</code> 加上 <code>--no-precedents</code> 就能跳过这一步。</p>
+</details>
+<details>
+  <summary>让 Agent 自己调用会饮</summary>
+  <p>先让它读这条命令的输出，再用上面的 <code>ask</code> 预览。运行后，<code>markdownPath</code> 指向本地讨论记录。</p>
+  <pre><code>node bin/symposion.mjs describe --json</code></pre>
+  <p>已经接入 MCP？直接用 <code>symposion_blind_round</code>，预览记得传 <code>dry_run: true</code>。普通 MCP 接入省略这个参数会实际调用模型。DSH 插件默认预览，只有明确传入 <code>dry_run: false</code> 才会发出邀请。</p>
+  <p>在 DeepSeek Harness 里想叫上 Claude 和 Codex？<a href="https://github.com/asyuzual/Symposion/blob/main/DSH.md">安装会饮插件</a>，重启 DSH Web。</p>
+  <p>想请 DeepSeek 一起看？在 Mac 或 Linux 上装好官方 npm 版 DSH，重启会饮，勾选 <code>DSH</code>。先确认它的命令行账号和费用。桌面登录默认不通用。</p>
+  <p>其他兼容的 Agent 放进 <code>~/.symposion/guests/</code>，文件名就是邀请时用的名字。只放你信任的可执行文件。<a href="https://github.com/asyuzual/Symposion/blob/main/ADAPTERS.md">试跑一个离线示例</a></p>
+</details>

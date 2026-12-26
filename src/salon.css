@@ -458,6 +458,8 @@ textarea.question-input:focus::placeholder{color:var(--ink-3);opacity:.65}
 #newGoal:focus+.lower:after{transform:scaleX(1)}
 .guest-grid,.left-tools,.send-tools,.reply-controls{display:flex;align-items:center;flex-wrap:nowrap;gap:0}
 .guest-grid{margin-left:-7px}
+.guest-grid:has(.guest-seat:nth-child(4)){flex-wrap:wrap;min-width:0}
+.guest-grid:has(.guest-seat:nth-child(4)) .guest-seat{overflow-wrap:anywhere;max-width:100%}
 .guest-seat,.guest-seat.selected{padding:7px;min-height:34px;font-size:var(--ui);line-height:1.5;letter-spacing:-.018em;font-weight:400;gap:0;background:none}
 .guest-seat+.guest-seat{margin-left:7px}
 .guest-seat .guest-icon{margin-right:6px}

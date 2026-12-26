@@ -40,7 +40,7 @@ if(isAgy) {
   emit({type:"result",session_id:"test",is_error:false,structured_output:payload,
     usage:{input_tokens:35,cache_creation_input_tokens:10,cache_read_input_tokens:12,output_tokens:8}});
 }`, {mode:0o700});
-  const env = { SYMPOSION_CLAUDE_BIN:fake, SYMPOSION_AGY_BIN:fake, GOOGLE_APPLICATION_CREDENTIALS:"sentinel", ANTHROPIC_AUTH_TOKEN:"sentinel" };
+  const env = { SYMPOSION_CODEX_BIN:fake, SYMPOSION_CLAUDE_BIN:fake, SYMPOSION_AGY_BIN:fake, GOOGLE_APPLICATION_CREDENTIALS:"sentinel", ANTHROPIC_AUTH_TOKEN:"sentinel" };
   for (const [k,v] of Object.entries(env)) {
     const prev = process.env[k];
     process.env[k] = v;
@@ -222,26 +222,37 @@ test("MCP and Salon preview, route controls, usage and origin checks",async t=>{
   t.after(()=>server.close());
   const base=url+"/api/rooms/"+id;
   const post=(body,origin=url)=>fetch(base+"/summon",{method:"POST",headers:{"Content-Type":"application/json",Origin:origin},body:JSON.stringify(body)});
+  for (const [path, body] of [
+    [base+"/blind", {guests:["claude"],dry_run:true}],
+    [base+"/blind", {guests:["claude"],dryRun:"true"}],
+    [url+"/api/setup", {client:"claude-code",workspace:root,apply:"false"}],
+  ]) {
+    const response=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json",Origin:url},body:JSON.stringify(body)});
+    assert.equal(response.status,400);
+  }
+  assert.ok(!fs.existsSync(path.join(root,".mcp.json")));
   assert.equal((await post({runtime:"claude"},"https://example.org")).status,403);
-  assert.equal((await post({runtime:"antigravity",model:"claude-opus",pureSubscription:false})).status,400);
-  assert.equal((await (await post({runtime:"claude",dryRun:true,pureSubscription:false})).json()).stripKeys,true);
-  for(const value of [undefined,false,"true",true]){
-    const plan=await (await post({runtime:"antigravity",dryRun:true,allowG1Credits:value,pureSubscription:false})).json();
+  assert.equal((await post({runtime:"antigravity",model:"claude-opus"})).status,400);
+  for (const fields of [{pureSubscription:false}, {dry_run:true}, {dryRun:"true"}, {allowG1Credits:"true"}, {allowClaudeWeb:"true"}])
+    assert.equal((await post({runtime:"claude", ...fields})).status,400);
+  assert.equal((await (await post({runtime:"claude",dryRun:true,model:null,effort:null})).json()).stripKeys,true);
+  for(const value of [undefined,false,true]){
+    const plan=await (await post({runtime:"antigravity",dryRun:true,allowG1Credits:value})).json();
     assert.equal(plan.googleCreditGuard,`useG1Credits=${value===true} requested`);
     assert.equal(plan.stripKeys,true);
   }
   const blind=await (await fetch(base+"/blind",{method:"POST",headers:{"Content-Type":"application/json",Origin:url},body:JSON.stringify({guests:["antigravity"],dryRun:true,allowG1Credits:true})})).json();
   assert.equal(blind.results[0].googleCreditGuard,"useG1Credits=true requested");
   const agent=await handleRequest({id:2,jsonrpc:"2.0",method:"tools/call",params:{name:"symposion_summon",arguments:{room_id:id,runtime:"antigravity",dry_run:true,allowG1Credits:true,allow_g1_credits:true}}});
-  assert.equal(JSON.parse(agent.result.content[0].text).googleCreditGuard,"useG1Credits=false requested");
-  for(const value of [undefined,"true",true]){
+  assert.equal(agent.result.isError,true);
+  for(const value of [undefined,false,true]){
     const plan=await (await post({runtime:"claude",dryRun:true,allowClaudeWeb:value})).json();
     assert.equal(plan.claudeWebAccess,value===true?"WebSearch/WebFetch requested":"not requested");
   }
   const webBlind=await (await fetch(base+"/blind",{method:"POST",headers:{"Content-Type":"application/json",Origin:url},body:JSON.stringify({guests:["claude"],dryRun:true,allowClaudeWeb:true})})).json();
   assert.equal(webBlind.results[0].claudeWebAccess,"WebSearch/WebFetch requested");
   const webAgent=await handleRequest({id:3,jsonrpc:"2.0",method:"tools/call",params:{name:"symposion_summon",arguments:{room_id:id,runtime:"claude",dry_run:true,allowClaudeWeb:true,allow_claude_web:true}}});
-  assert.equal(JSON.parse(webAgent.result.content[0].text).claudeWebAccess,"not requested");
+  assert.equal(webAgent.result.isError,true);
   assert.equal(log().length,0);
   assert.equal((await post({runtime:"claude"})).status,200);
   assert.equal((await (await fetch(base)).json()).usage.routes[0].provider,"Anthropic");

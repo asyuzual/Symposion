@@ -139,18 +139,34 @@ function nextLedgerNumber(items, prefix) {
   return max + 1;
 }
 
-function tokenizeKeywords(text) {
-  const stop = new Set([
-    "the", "and", "for", "with", "that", "this", "from", "into", "over", "about", "what",
-    "should", "would", "could", "when", "where", "which", "your", "their", "have", "been",
-    "will", "than", "then", "them", "they", "only", "also", "more", "most", "some", "such",
-  ]);
-  const words = String(text || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, " ")
-    .split(/\s+/)
-    .filter((w) => w.length >= 2 && !stop.has(w));
-  return new Set(words);
+function pinDigest(content) {
+  return crypto.createHash("sha256").update(content).digest("hex").slice(0, 12);
+}
+
+function nextPinId(room, prefix) {
+  const number = nextLedgerNumber(room.pins, "(?:pin|art)-");
+  return `${prefix}-${String(number).padStart(2, "0")}`;
+}
+
+function addPin(room, pin) {
+  // Explicitly pinning a new version retires stale references to this path.
+  // Multiple line ranges on the current version can still coexist.
+  if (pin.absPath) {
+    room.pins = room.pins.filter((p) => p.kind === "note" || p.sha256 === pin.sha256 ||
+      path.resolve(room.workspace, p.absPath || p.relPath || "") !== pin.absPath);
+  }
+  room.pins.push(pin);
+}
+
+const words = new Intl.Segmenter("zh", { granularity: "word" });
+
+// Match whole tags, including Chinese phrases and hyphenated filenames.
+function topic(text) {
+  const tokens = [];
+  for (const word of words.segment(text.toLowerCase().replace(/[._-]+/g, " "))) {
+    if (word.isWordLike) tokens.push(word.segment);
+  }
+  return tokens.join(" ");
 }
 
 function upgradeRoomShape(room) {
@@ -366,7 +382,7 @@ export class SymposionStore {
     return out;
   }
 
-  createRoom({
+  draftRoom({
     id,
     goal,
     mode = "debate",
@@ -374,7 +390,6 @@ export class SymposionStore {
     maxAutoTurns = 8,
     createdBy = "human",
   }) {
-    const cleanId = id ? validateRoomId(id) : slugifyGoal(goal);
     if (!goal || !String(goal).trim()) {
       throw new Error("A question or goal is required to host a banquet.");
     }
@@ -382,41 +397,46 @@ export class SymposionStore {
       throw new Error(`Unsupported mode "${mode}". Use debate, review, handoff, or freeform.`);
     }
 
+    const now = new Date().toISOString();
+    const { text: cleanGoal } = scrubSecrets(String(goal).trim());
+    const cleanId = id ? validateRoomId(id) : slugifyGoal(cleanGoal);
+    return upgradeRoomShape({
+      schemaVersion: 3,
+      id: cleanId,
+      goal: cleanGoal,
+      mode,
+      status: "open",
+      phase: "blind_intake",
+      workspace: path.resolve(workspace),
+      maxAutoTurns,
+      createdAt: now,
+      updatedAt: now,
+      createdBy: normalizeHandle(createdBy),
+      seq: 0,
+      floor: null,
+      participants: {},
+      pins: [],
+      ledger: {
+        objections: [],
+        questions: [],
+        decisions: [],
+        cruxes: [],
+      },
+      claims: [],
+      recalledPrecedents: [],
+      conclusion: null,
+    });
+  }
+
+  createRoom(options) {
+    const room = this.draftRoom(options);
+    const cleanId = room.id;
     return this.withRoomLock(cleanId, () => {
       if (this.roomExists(cleanId)) {
         throw new Error(`Banquet "${cleanId}" already exists at ${this.roomDir(cleanId)}.`);
       }
 
       fs.mkdirSync(this.artifactsDir(cleanId), { recursive: true });
-      const now = new Date().toISOString();
-      const { text: cleanGoal } = scrubSecrets(String(goal).trim());
-      const room = upgradeRoomShape({
-        schemaVersion: 3,
-        id: cleanId,
-        goal: cleanGoal,
-        mode,
-        status: "open",
-        phase: "blind_intake",
-        workspace: path.resolve(workspace),
-        maxAutoTurns,
-        createdAt: now,
-        updatedAt: now,
-        createdBy: normalizeHandle(createdBy),
-        seq: 0,
-        floor: null,
-        participants: {},
-        pins: [],
-        ledger: {
-          objections: [],
-          questions: [],
-          decisions: [],
-          cruxes: [],
-        },
-        claims: [],
-        recalledPrecedents: [],
-        conclusion: null,
-      });
-
       atomicWriteJson(this.roomFile(cleanId), room);
       fs.writeFileSync(this.transcriptFile(cleanId), "", { mode: 0o600 });
       this.renderMarkdown(cleanId, room, []);
@@ -595,22 +615,15 @@ export class SymposionStore {
     return this.withRoomLock(roomId, () => {
       const room = this.loadRoom(roomId);
       const now = new Date().toISOString();
-      const id = `pin-${(room.pins.length + 1).toString().padStart(2, "0")}`;
+      const id = nextPinId(room, "pin");
 
       let pin;
       if (kind === "file") {
-        const resolved = path.isAbsolute(target) ? target : path.resolve(room.workspace, target);
-        if (!fs.existsSync(resolved)) {
-          throw new Error(`Pinned file not found: ${resolved}`);
-        }
-        const stat = fs.statSync(resolved);
-        if (!stat.isFile()) {
-          throw new Error(`Pinned target is not a regular file: ${resolved}`);
-        }
-        const content = fs.readFileSync(resolved, "utf8");
-        const sha256 = crypto.createHash("sha256").update(content).digest("hex").slice(0, 12);
-        const totalLines = content.split("\n").length;
+        const resolved = path.resolve(room.workspace, target);
         const relPath = path.relative(room.workspace, resolved) || path.basename(resolved);
+        const content = this._readPinSource(room, { id, absPath: resolved, relPath });
+        const sha256 = pinDigest(content);
+        const totalLines = content.toString("utf8").split("\n").length;
         pin = {
           id,
           kind: "file",
@@ -618,7 +631,7 @@ export class SymposionStore {
           relPath,
           absPath: resolved,
           lines: lines || `1-${totalLines}`,
-          bytes: stat.size,
+          bytes: content.length,
           totalLines,
           sha256,
           pinnedBy: normalizeHandle(pinnedBy),
@@ -626,7 +639,7 @@ export class SymposionStore {
         };
       } else {
         const { text: cleanNote } = scrubSecrets(note ?? target ?? "");
-        const sha256 = crypto.createHash("sha256").update(cleanNote).digest("hex").slice(0, 12);
+        const sha256 = pinDigest(cleanNote);
         pin = {
           id,
           kind: "note",
@@ -639,12 +652,45 @@ export class SymposionStore {
         };
       }
 
-      room.pins.push(pin);
+      addPin(room, pin);
       room.updatedAt = now;
       atomicWriteJson(this.roomFile(roomId), room);
       this.renderMarkdown(roomId, room, this._readAllMessagesRaw(roomId));
       return pin;
     });
+  }
+
+  _readPinSource(room, pin) {
+    const targetPath = pin.absPath || path.resolve(room.workspace, pin.relPath || "");
+    if (!fs.existsSync(targetPath)) {
+      throw new Error(`Pinned file not found: ${pin.relPath || pin.id}`);
+    }
+    const realTarget = fs.realpathSync(targetPath);
+    const allowedRoots = [room.workspace, this.artifactsDir(room.id)]
+      .filter((r) => r && fs.existsSync(r))
+      .map((r) => fs.realpathSync(r));
+    const insideAllowed = allowedRoots.some(
+      (root) => realTarget === root || realTarget.startsWith(root + path.sep)
+    );
+    if (!insideAllowed) {
+      throw new Error(`Refused to read pinned file outside banquet workspace: ${pin.id}`);
+    }
+    if (!fs.statSync(realTarget).isFile()) throw new Error(`Pinned target is not a regular file: ${pin.id}`);
+    return fs.readFileSync(realTarget);
+  }
+
+  _readPinnedFile(room, pin) {
+    const content = this._readPinSource(room, pin);
+    if (pinDigest(content) !== pin.sha256) {
+      throw new Error(`Pinned file changed (${pin.id}): ${pin.relPath}. Review and re-pin the file before continuing.`);
+    }
+    return content;
+  }
+
+  assertPinsUnchanged(room) {
+    for (const pin of room.pins) {
+      if (pin.kind !== "note") this._readPinnedFile(room, pin);
+    }
   }
 
   readPin(roomId, pinId, { startLine = null, endLine = null, maxBytes = 65536 } = {}) {
@@ -660,23 +706,7 @@ export class SymposionStore {
         content: pin.content || "",
       };
     }
-    const targetPath = pin.absPath || path.resolve(room.workspace, pin.relPath || "");
-    if (!targetPath || !fs.existsSync(targetPath)) {
-      throw new Error(`Pinned file no longer exists: ${pin.relPath || pinId}`);
-    }
-    const realTarget = fs.realpathSync(targetPath);
-    const allowedRoots = [room.workspace, this.artifactsDir(roomId)]
-      .filter((r) => r && fs.existsSync(r))
-      .map((r) => fs.realpathSync(r));
-    const insideAllowed = allowedRoots.some(
-      (root) => realTarget === root || realTarget.startsWith(root + path.sep)
-    );
-    if (!insideAllowed) {
-      throw new Error(`Refused to read pinned file outside banquet workspace: ${pinId}`);
-    }
-
-    const raw = fs.readFileSync(realTarget, "utf8");
-    const allLines = raw.split("\n");
+    const allLines = this._readPinnedFile(room, pin).toString("utf8").split("\n");
     const totalLines = allLines.length;
     const s = Math.max(1, Number.isFinite(Number(startLine)) && Number(startLine) > 0 ? Number(startLine) : 1);
     const e = Math.min(
@@ -715,9 +745,9 @@ export class SymposionStore {
       const dest = path.join(this.artifactsDir(roomId), safeName);
       const { text: cleanContent, hits } = scrubSecrets(content);
       atomicWriteText(dest, cleanContent);
-      const sha256 = crypto.createHash("sha256").update(cleanContent).digest("hex").slice(0, 12);
+      const sha256 = pinDigest(cleanContent);
       const artifact = {
-        id: `art-${(room.pins.length + 1).toString().padStart(2, "0")}`,
+        id: nextPinId(room, "art"),
         kind: "artifact",
         label: description || safeName,
         relPath: path.join("artifacts", safeName),
@@ -728,7 +758,7 @@ export class SymposionStore {
         pinnedBy: normalizeHandle(createdBy),
         pinnedAt: new Date().toISOString(),
       };
-      room.pins.push(artifact);
+      addPin(room, artifact);
       room.updatedAt = artifact.pinnedAt;
       atomicWriteJson(this.roomFile(roomId), room);
       this.renderMarkdown(roomId, room, this._readAllMessagesRaw(roomId));
@@ -887,7 +917,7 @@ export class SymposionStore {
         reason: scrubSecrets(String(reason || "Subscription quota exhausted")).text,
       };
       p.lastActiveAt = now;
-      room.status = "paused_quota";
+      if (room.status !== "concluded") room.status = "paused_quota";
       room.updatedAt = now;
       atomicWriteJson(this.roomFile(roomId), room);
       this.renderMarkdown(roomId, room, this._readAllMessagesRaw(roomId));
@@ -895,6 +925,7 @@ export class SymposionStore {
         roomStatus: room.status,
         handle: id,
         lastSeenSeq: p.lastSeenSeq,
+        deliveryThrough: p.delivery?.through,
         nativeSessionId: p.nativeSessionId,
         quotaState: p.quotaState,
       };
@@ -913,13 +944,13 @@ export class SymposionStore {
         if (p.quotaState?.status === "paused_quota") {
           p.quotaState = { status: "ok", pausedAt: null, resetAt: null, reason: null };
           p.lastActiveAt = now;
-          resumed.push({ handle: id, lastSeenSeq: p.lastSeenSeq, nativeSessionId: p.nativeSessionId });
+          resumed.push({ handle: id, lastSeenSeq: p.lastSeenSeq, deliveryThrough: p.delivery?.through, nativeSessionId: p.nativeSessionId });
         }
       }
       const stillPaused = Object.values(room.participants ?? {}).some(
         (p) => p.quotaState?.status === "paused_quota"
       );
-      room.status = stillPaused ? "paused_quota" : "open";
+      if (room.status !== "concluded") room.status = stillPaused ? "paused_quota" : "open";
       room.updatedAt = now;
       atomicWriteJson(this.roomFile(roomId), room);
       this.renderMarkdown(roomId, room, this._readAllMessagesRaw(roomId));
@@ -976,7 +1007,7 @@ export class SymposionStore {
           role: sender === "human" ? "owner" : "participant",
           subscriptionMode: provenance?.subscriptionMode ?? "native-peer",
           nativeSessionId: provenance?.nativeSessionId ?? null,
-          lastSeenSeq: deliveredThroughSeq ?? 0,
+          lastSeenSeq: 0,
           ownSeqs: [],
           turns: 0,
           quotaState: { status: "ok", pausedAt: null, resetAt: null, reason: null },
@@ -1152,10 +1183,14 @@ export class SymposionStore {
       if (!blindRound && room.phase === "blind_intake") {
         room.phase = "deliberation";
       }
-      if (room.status === "concluded" && intent !== "decision") {
+      // Only a deliberate new post reopens a room. In-flight replies still get receipts.
+      if (room.status === "concluded" && intent !== "decision" && !nativeDelivery) {
         room.status = "open";
+        room.phase = "deliberation";
       }
-      if (normalizedHandoff) {
+      if (room.status === "concluded") {
+        room.floor = "human";
+      } else if (normalizedHandoff) {
         room.floor = normalizedHandoff;
       } else if (intent === "decision" && room.ledger.objections.every((o) => o.status !== "open")) {
         room.floor = "human";
@@ -1167,35 +1202,21 @@ export class SymposionStore {
       // Commit native routing metadata and delivery receipt in the message transaction.
       if (nativeDelivery) {
         const { cumulative, ...receipt } = nativeDelivery;
+        // The thread knows its own answer, but cannot skip a concurrent peer post.
+        if (receipt.through === seq - 1) receipt.through = seq;
         p.delivery = receipt;
         p.nativeSessionId = nativeDelivery.sessionId;
         p.role = nativeDelivery.role;
         for (const key of ["runtime", "vendor", "surface", "subscriptionMode"]) p[key] = provenance[key];
-        // A reset can intentionally rewind a native thread. The independent
-        // native receipt, not a manual read cursor, determines its next prompt.
-        p.lastSeenSeq = nativeDelivery.through;
         p.threadCumulativeUsage = cumulative && p.nativeSessionId
           ? { sessionId: p.nativeSessionId, ...cumulative } : null;
-      }
-      p.ownSeqs = Array.isArray(p.ownSeqs) ? p.ownSeqs : [];
-
-      if (typeof deliveredThroughSeq === "number") {
-        const effectiveSeen = Math.max(p.lastSeenSeq ?? 0, deliveredThroughSeq);
-        if (seq === effectiveSeen + 1) {
-          p.lastSeenSeq = seq;
-          p.ownSeqs = p.ownSeqs.filter((s) => s > seq);
-        } else {
-          p.lastSeenSeq = effectiveSeen;
-          if (!p.ownSeqs.includes(seq)) p.ownSeqs.push(seq);
-        }
       } else {
-        const prevSeen = p.lastSeenSeq ?? 0;
-        if (seq === prevSeen + 1) {
-          p.lastSeenSeq = seq;
-          p.ownSeqs = p.ownSeqs.filter((s) => s > seq);
-        } else {
-          if (!p.ownSeqs.includes(seq)) p.ownSeqs.push(seq);
-        }
+        // Only manual posts can acknowledge a manual read (including legacy callers).
+        const delivered = Number.isSafeInteger(deliveredThroughSeq) ? Math.min(baseSeq, deliveredThroughSeq) : 0;
+        const seen = Math.max(p.lastSeenSeq ?? 0, delivered);
+        p.lastSeenSeq = seen === seq - 1 ? seq : seen;
+        p.ownSeqs = (p.ownSeqs ?? []).filter((s) => s > p.lastSeenSeq);
+        if (seq > p.lastSeenSeq) p.ownSeqs.push(seq);
       }
 
       p.turns = (p.turns ?? 0) + 1;
@@ -1409,31 +1430,19 @@ export class SymposionStore {
    * (NEVER from the same room, NEVER injected during Blind Round 1!).
    */
   recallPrecedentsForRoom(room, { maxResults = 3 } = {}) {
-    const active = this.listPrecedents({ status: "active" }).filter(
+    if (!room.workspace || !path.isAbsolute(room.workspace)) return [];
+    const active = this.listPrecedents({ workspace: room.workspace, status: "active" }).filter(
       (p) => p.sourceRoomId !== room.id
     );
     if (active.length === 0) return [];
 
-    const roomTokens = tokenizeKeywords(
-      `${room.goal} ${(room.pins || []).map((p) => p.label || p.relPath || "").join(" ")}`
-    );
-    const scored = [];
-    for (const p of active) {
-      const sameWorkspace = p.workspace && room.workspace && path.resolve(p.workspace) === path.resolve(room.workspace);
-      const pTokens = tokenizeKeywords(`${p.decision} ${p.reopeningCondition} ${(p.tags || []).join(" ")}`);
-      let overlap = 0;
-      for (const tok of pTokens) {
-        if (roomTokens.has(tok)) overlap += 1;
-      }
-      const score = (sameWorkspace ? 2 : 0) + overlap;
-      if (score >= 2) {
-        scored.push({ precedent: p, score, sameWorkspace, overlap });
-      }
-    }
-    return scored
-      .sort((a, b) => b.score - a.score || (b.precedent.createdAt || "").localeCompare(a.precedent.createdAt || ""))
-      .slice(0, maxResults)
-      .map((s) => s.precedent);
+    // A shared directory or similar wording alone does not authorize recall.
+    const subjects = [room.goal, ...(room.pins || []).map(p => p.label || p.relPath || "")]
+      .map(text => " " + topic(text) + " ");
+    return active.filter(p => (p.tags || []).some(tag => {
+      const phrase = topic(tag);
+      return phrase && subjects.some(s => s.includes(" " + phrase + " "));
+    })).reverse().slice(0, maxResults);
   }
 
   _renderPrecedentsMarkdown(items) {
@@ -1539,7 +1548,7 @@ export class SymposionStore {
       lines.push("> [!WARNING] **Paused on Subscription Quota Limit**");
       for (const p of pausedList) {
         lines.push(
-          `> - \`@${p.handle}\` (${p.runtime}) paused at cursor \`#${p.lastSeenSeq}\` (thread \`${p.nativeSessionId || "none"}\` preserved)${p.quotaState?.resetAt ? ` — estimated reset: \`${p.quotaState.resetAt}\`` : ""}: ${p.quotaState?.reason || "quota limit reached"}`
+          `> - \`@${p.handle}\` (${p.runtime}) paused at cursor \`#${p.delivery?.through ?? p.lastSeenSeq}\` (thread \`${p.nativeSessionId || "none"}\` preserved)${p.quotaState?.resetAt ? ` — estimated reset: \`${p.quotaState.resetAt}\`` : ""}: ${p.quotaState?.reason || "quota limit reached"}`
         );
       }
       lines.push(`> - Resume when quota resets: \`symposion resume ${room.id}\``);
@@ -1557,7 +1566,7 @@ export class SymposionStore {
         const sess = p.nativeSessionId ? `\`${String(p.nativeSessionId).slice(0, 12)}...\`` : "-";
         const qBadge = p.quotaState?.status === "paused_quota" ? " [PAUSED]" : "";
         lines.push(
-          `| \`@${p.handle}\`${qBadge} | ${p.vendor} / \`${p.runtime}\` | \`${p.model}\` | ${p.surface} | ${p.subscriptionMode} | ${p.lastSeenSeq} | ${p.turns} | ${sess} |`
+          `| \`@${p.handle}\`${qBadge} | ${p.vendor} / \`${p.runtime}\` | \`${p.model}\` | ${p.surface} | ${p.subscriptionMode} | ${p.delivery?.through ?? p.lastSeenSeq} | ${p.turns} | ${sess} |`
         );
       }
     }

@@ -1,23 +1,52 @@
 ---
 name: symposion
 description: >-
-  Save a seat for Socrates. Collaborate natively across multiple AI vendors,
-  models, and live sessions (Antigravity, Claude, Codex, Human) through shared
-  Symposion banquets with blind intake, typed cruxes, and delayed precedent recall.
+  Use Symposion / 会饮 to gather independent reviews of code, research claims
+  or product hypotheses from Codex, Claude Code, Antigravity, DeepSeek Harness and live peers.
+  Use the local CLI or stdio MCP to compare objections, test claims and record
+  decisions in Markdown.
 ---
 
-# Symposion Skill
+# Symposion / 会饮
 
-Use Symposion whenever a question, design decision, research problem, or code review benefits from independent multi-model perspectives and honest disagreement using the AI subscriptions you already pay for.
+## Preview a focused review
 
-## Core Principles
+Identify the user's question, chosen clients and permitted workspace. Ask reviewers for a specific failure case, competing explanation or observation that would change their answer. Use the CLI from the source directory with Node.js 22.13+ or an already configured MCP host. The web interface is optional.
 
-Before spending quota, check which guests the user requested. Preview automated turns with `dry_run: true`. Prefer `runtime: claude` or Claude Desktop MCP for direct Claude use. Antigravity uses Google quota even for partner models. Do not substitute another provider on failure. Request one focused review before considering a relay.
+```sh
+node bin/symposion.mjs describe --json
+node bin/symposion.mjs ask --id photo-review --workspace examples --guests codex,claude \
+  --goal "In photo.mjs, can deleting one post break another post's image?" --json
+```
 
-1. **Blind Round 1 First**: Prevent anchoring and inter-agent sycophancy. Collect independent opening views (`symposion_blind_round`, or `symposion_read_pin` + `symposion_post` before reading peers) with zero prior-precedent anchoring.
-2. **Remedy Critique & Belief Revisions**: Use follow-up rounds to stress-test proposed fixes, distinguish conversational `agreed` from empirically `probed` / `verified`, and explicitly record genuine mind-changes (`revisions`).
-3. **Typed Residue Over Fake Consensus**: Do not flatten genuine disagreements. Classify unresolved residue into:
-   - `value_fork` — an irreducible human priority/taste choice;
-   - `empirical_probe` — a single concrete test, command, or query that collapses the disagreement.
-4. **Delayed Precedent Recall**: At banquet close (`symposion_conclude`), save 1-sentence editable precedents with explicit reopening conditions. Symposion surfaces them *only after Blind Round 1* on future related banquets.
-5. **Pure-Subscription & Zero-Copy**: Pin files with `symposion_pin` (`symposion_read_pin` for GUI-only peers like Claude Desktop). Symposion invokes unmodified official CLIs (`codex`, `claude`, `agy -p`), strips paid API keys, sets `useG1Credits=false` by default (only direct human opt-in via Salon/CLI permits credits) on `agy`, and pauses cleanly on quota limits (`symposion_resume`).
+Adapt the example to the task. Pipe a longer question to `--goal -`. A guest is a runtime or `handle:runtime[:model]`. Check `workspace`, `plans`, provider, model hint and prompt size. This preview creates no room and cannot establish login, entitlement or quota. The [Echo walkthrough](../USAGE.md#offline-echo-walkthrough) exercises the workflow offline.
+
+Use enabled guest IDs from `describe --json` or MCP discovery. For a [user-configured guest](../ADAPTERS.md), select the ID only. Keep launch commands in the trusted host configuration. For `dsh`, use the default model. Its headless credentials and billing can differ from the desktop account.
+
+## Respect access and quota
+
+- Add `--run` to the approved `ask` request only with informed authorization for the clients, workspace and quota. Clients may send prompts, files and tool results to their providers. Read access and separate opening prompts do not isolate shared files.
+- For direct Claude use, choose `claude` or a Claude Desktop peer. Antigravity uses Google quota even for partner models. Never switch providers silently. Keep paid keys filtered, G1 credits off and Claude web research disabled unless the human explicitly opts in through a supported interface.
+- **`blind`, `summon` and `relay` are live by default.** Preview with `--dry-run`. For MCP, discover tools with `tools/list`. Pass `dry_run: true` to preview `symposion_blind_round` and `symposion_summon`. Omitting the flag runs guests on a standard MCP host. The DSH plugin previews by default and requires explicit `dry_run: false` for a live turn.
+
+## Handle the result
+
+Parse `ask --json` stdout separately from stderr diagnostics. Exit 0 means preview or complete run. Check `mode`. On exit 1, preserve `answers` and inspect `paused` and `errors`. On exit 2, inspect `error.message`.
+
+Keep `--id` and the store stable across retries. Existing rooms reject duplicate requests. Inspect the room before taking further action. After a quota reset, `symposion_resume` clears the pause without launching a turn.
+
+```sh
+node bin/symposion.mjs read photo-review --json
+node bin/symposion.mjs usage photo-review --json
+node bin/symposion.mjs summon photo-review --runtime claude --as claude \
+  --instruction "Name a test that would disprove this fix." --dry-run --json
+```
+
+Use the returned `roomId` and the original handle and runtime. Remove `--dry-run` for an approved follow-up. Prefer one focused question before considering a bounded relay.
+
+## Review as a peer
+
+1. Join with `symposion_join`. Share files via `symposion_pin`. Read only the assigned pins with `symposion_read_pin` and post your independent answer using `symposion_post` with `blind_round: true` before reading peer replies.
+2. Use `symposion_read` to compare evidence. Record genuine changes in `revisions` with `from`, `to` and `because`. Distinguish agreement (`agreed`) from checks attempted (`probed`) and evidence obtained (`verified`).
+3. Record a concrete test as an `empirical_probe` and an owner preference as a `value_fork`. Report unresolved objections, what was checked and the `markdownPath` to `BANQUET.md`.
+4. When authorized to close the room, use `symposion_conclude`. Save a precedent only for a decided issue, with an explicit condition for reopening it. Later turns can recall decisions from the same workspace when an explicit tag matches the current goal or a pin label. Blind openings always skip recall.

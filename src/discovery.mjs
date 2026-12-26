@@ -35,6 +35,7 @@ export const VENDOR_POLICIES = {
 
 export const PAID_API_KEY_VARS = [
   "OPENAI_API_KEY",
+  "DEEPSEEK_API_KEY",
   "CODEX_API_KEY",
   "ANTHROPIC_API_KEY",
   "CLAUDE_API_KEY",
@@ -73,7 +74,7 @@ function compareSemverDesc(a, b) {
   return b.localeCompare(a);
 }
 
-function isExecutableFile(p) {
+export function isExecutableFile(p) {
   try {
     fs.accessSync(p, fs.constants.X_OK);
     return fs.statSync(p).isFile();
@@ -193,8 +194,9 @@ export function discoverAntigravity(env = process.env) {
 }
 
 function safeExec(bin, args, timeoutMs = 5000) {
+  const { SYMPOSION_AGENTS, ...env } = process.env;
   const res = spawnSync(bin, args, {
-    encoding: "utf8",
+    env, encoding: "utf8",
     timeout: timeoutMs,
     stdio: ["ignore", "pipe", "pipe"],
   });

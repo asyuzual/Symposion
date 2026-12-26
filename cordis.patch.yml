@@ -1,0 +1,16 @@
+# Resolve the installed package from the DSH profile, never from the project under review.
+- insert:
+    - id: symposion-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: symposion
+        transport: stdio
+        command: !!js "process.versions.electron ? 'node' : process.execPath"
+        args:
+          - !!js process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('symposion/bin/symposion.mjs')
+          - mcp
+        cwd: !!js process.cwd()
+        env:
+          SYMPOSION_MCP_PREVIEW: "1"
+        toolLoading: on-demand
+        toolCallTimeoutMs: 240000

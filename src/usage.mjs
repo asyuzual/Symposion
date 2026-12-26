@@ -14,6 +14,8 @@ export function routeFor(room, { runtime, handle, model, viaConversationService,
   const rt = adapter.id;
   if (access !== "read" && !(access === "edit" && adapter.edit))
     throw new Error(rt + ": unsupported access");
+  if (adapter.vendor === "deepseek" && model)
+    throw new Error("DSH uses the model configured in its headless profile. Omit the model ID.");
   if (rt === "claude" && allowClaudeWeb === true && access !== "read")
     throw new Error("Claude web research requires read access.");
   if (viaConversationService && (rt !== "antigravity" || blindRound))
@@ -33,23 +35,36 @@ export function routeFor(room, { runtime, handle, model, viaConversationService,
     throw new Error("Claude via Antigravity uses Google quota. Choose --runtime claude with a separate handle, use Claude Desktop MCP, or explicitly pass --allow-claude-via-google.");
   }
   return { runtime: rt, provider: providers.get(rt), handle: id, resume,
+    ...(adapter.auth ? { auth: adapter.auth } : {}),
     model: model || remembered || "client default", viaGoogle,
     googleCreditGuard: rt === "antigravity" && !viaConversationService ? `useG1Credits=${allowG1Credits === true} requested` : "not applicable",
     claudeWebAccess: rt === "claude" ? (allowClaudeWeb === true ? "WebSearch/WebFetch requested" : "not requested") : "not applicable",
     stripKeys: adapter.kind === "community" || pureSubscription };
 }
 
-// Hold only the guest lease across async I/O. Peer posts and other guests stay concurrent.
-export async function withGuestLease(store, roomId, handle, task) {
-  const db = new DatabaseSync(path.join(store.roomDir(roomId), ".turn-" + normalizeHandle(handle) + ".sqlite"));
-  try {
-    try { db.exec("PRAGMA busy_timeout=0; BEGIN EXCLUSIVE;"); }
-    catch (e) {
-      if (/locked|busy/i.test(e.message)) throw new Error("@" + handle + " already has a turn in progress.");
-      throw e;
+// Regular turns can share a room, but only one can drive each native session.
+// Blind intake and edits hold the room's turn lease exclusively until completion.
+// This is separate from the short store lock, so manual posts and reads still work.
+export async function withTurnLease(store, roomId, handle, task) {
+  const leases = [];
+  function acquire(file, shared = false) {
+    const db = new DatabaseSync(path.join(store.roomDir(roomId), file));
+    leases.push(db);
+    try {
+      db.exec(shared ? "BEGIN; SELECT count(*) FROM sqlite_schema;" : "BEGIN EXCLUSIVE;");
+    } catch (e) {
+      if (!/locked|busy/i.test(e.message)) throw e;
+      throw new Error(leases.length === 1 ? "A conflicting turn is in progress in this room."
+        : "@" + handle + " already has a turn in progress.");
     }
+  }
+  try {
+    acquire(".turns.sqlite", Boolean(handle));
+    if (handle) acquire(".turn-" + normalizeHandle(handle) + ".sqlite");
     return await task();
-  } finally { db.close(); }
+  } finally {
+    for (const db of leases.reverse()) db.close();
+  }
 }
 
 const fileFor = (store, id) => path.join(store.roomDir(id), "attempts.jsonl");
