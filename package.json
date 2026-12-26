@@ -1,7 +1,7 @@
 {
   "name": "symposion",
   "version": "0.4.1-rc.5",
-  "description": "Local CLI and MCP server for independent AI reviews with Codex, Claude Code, Antigravity and DeepSeek Harness. Compare objections and save decisions in Markdown.",
+  "description": "会饮（Symposion）让多个 Agent 独立评审同一个问题。Local CLI, MCP server and DeepSeek Harness plugin for independent reviews with Codex, Claude Code and Google Antigravity.",
   "type": "module",
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" }
@@ -24,6 +24,10 @@
     "build:pages": "node scripts/build-pages.mjs"
   },
   "keywords": [
+    "会饮",
+    "symposion",
+    "多智能体",
+    "dsh",
     "code-review",
     "multi-agent",
     "claude-code",
