@@ -1,45 +1,35 @@
 {
-  "goal": "修复 photo.mjs 中删掉一条帖子会误删共享照片的问题，最后一个引用消失时释放文件。只读给定文件，产物不加 Markdown 围栏。",
+  "goal": "修复 retry.mjs 的模拟扣款逻辑。请求 A 已记账但回执丢失，重试 A 不能重复扣款。独立请求 B 仍须入账。只读给定文件，产物不加 Markdown 围栏。",
   "tasks": [
     {
-      "id": "photo.mjs",
+      "id": "retry.mjs",
       "guest": "claude",
-      "files": [
-        "photo.mjs"
-      ],
-      "task": "body 只写可运行的修复版完整 ES 模块。保持 album() API，删除必须始终安全，调用者即使传 false 也安全。最小改动。",
+      "files": ["retry.mjs"],
+      "task": "body 只写修复版完整 ES 模块。保留 ledger()、charge() 和 entries() 接口。每个请求 ID 只记一次，即使调用方省略第二个参数或传 false。保持纯内存模拟。",
       "delegateTo": "accept",
       "inlineFiles": true
     },
     {
-      "id": "photo.test.mjs",
+      "id": "retry.test.mjs",
       "guest": "gemini:antigravity:gemini-4-carbon-medium",
-      "files": [
-        "photo.mjs"
-      ],
-      "task": "body 只写使用 node:test 与 node:assert/strict 的回归测试模块，import {album} from './photo.mjs'。覆盖共享图默认删除、重复删除、最后删除。限定 25 行内。",
+      "files": ["retry.mjs"],
+      "task": "body 只写使用 node:test 与 node:assert/strict 的回归测试模块，import { ledger } from './retry.mjs'。覆盖默认调用时重试 A、独立请求 B 和再次重试 A，断言 entries() 内容及顺序。限定 25 行内。",
       "delegateTo": "accept",
       "inlineFiles": true
     },
     {
       "id": "matrix.json",
       "guest": "codex",
-      "files": [
-        "photo.mjs"
-      ],
-      "task": "body 只写合法 JSON 数组，3 个额外验收用例，覆盖反序删除、无效帖子和显式 false。每项格式 {\"ops\":[[\"b\",false]],\"a\":true,\"b\":false,\"file\":true}，ops 每项是 remove 的参数列表，其余是最终预期布尔值。",
+      "files": ["retry.mjs"],
+      "task": "body 只写合法 JSON 数组，给出 3 个额外验收用例，分别覆盖连续多次重试、交错重试和显式 false。每项格式 {\"ops\":[[\"A\"],[\"A\",false]],\"entries\":[\"A\"]}。每个用例新建账本，ops 各项是 charge 的参数列表，entries 是最终预期。",
       "delegateTo": "accept",
       "inlineFiles": true
     },
     {
       "id": "accept",
       "guest": "host",
-      "task": "检查产物，运行回归和验收用例，先证明用例能抓到原错误，再检验修复。记录证据与风险。",
-      "needs": [
-        "photo.mjs",
-        "photo.test.mjs",
-        "matrix.json"
-      ],
+      "task": "检查产物，运行回归和验收用例，先证明用例能抓到原错误，再检验修复。记录证据与风险。让用户等多久留给人决定。",
+      "needs": ["retry.mjs", "retry.test.mjs", "matrix.json"],
       "context": "summary"
     }
   ],

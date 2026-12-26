@@ -32,18 +32,20 @@ The person talks to one assistant. That assistant is the **host**. It can be Cod
 
 For checkable tasks use the [v1 MCP workflow](./protocol/MCP.md). It adds literal goal coverage, conditional reviews, portable JSONL peers, incremental peer summaries and evidence bound to the result revision. Plans without `spec` keep the workflow below.
 
-For example, a Codex host could preview this `symposion_team` request in the project's `examples` directory. Supply the absolute workspace path for your installation.
+Suppose the [in-memory ledger](./examples/retry.mjs) records request A but the reply gets lost. Could retrying A charge someone twice? Send A, retry A, then send a separate request B. With the request ID check enabled, the ledger should contain exactly `["A","B"]`. The product owner still decides how long to make a customer wait before showing a pending status. The [sample discussion](./examples/BANQUET.md) tracks both questions.
+
+To preview the work from a Codex host, pass this request to `symposion_team`. Replace the workspace with the absolute path to your `examples` directory.
 
 ```json
 {
-  "room_id": "album-fix",
+  "room_id": "retry-fix",
   "workspace": "/absolute/path/to/Symposion/examples",
-  "goal": "Deleting a post must preserve a shared photo until the last reference is gone.",
+  "goal": "Fix the in-memory ledger so retrying the same request records one charge and a different request still succeeds. Use only the local simulation.",
   "tasks": [
-    {"id":"fix.mjs","guest":"claude","task":"Return just the corrected module. Ask for one verification.","files":["photo.mjs"],"inlineFiles":true,"delegateTo":"verify"},
-    {"id":"regression","guest":"antigravity","task":"Design cases for duplicate and out-of-order deletion.","files":["photo.mjs"],"inlineFiles":true,"delegateTo":"verify"},
-    {"id":"baseline","guest":"host","task":"Reproduce the issue locally and record the observed state."},
-    {"id":"verify","guest":"host","needs":["baseline","fix.mjs","regression"],"task":"Inspect the fix, test both versions, and report findings."}
+    {"id":"retry.mjs","guest":"claude","task":"Return the corrected module. Preserve the ledger API and check request IDs by default. Ask for one verification.","files":["retry.mjs"],"inlineFiles":true,"delegateTo":"verify"},
+    {"id":"retry.test.mjs","guest":"antigravity","task":"Write a node:test regression for a lost reply to A, a retry of A and a separate request B. Ask for one verification.","files":["retry.mjs"],"inlineFiles":true,"delegateTo":"verify"},
+    {"id":"baseline","guest":"host","task":"Reproduce the failure locally and record entries() after A, A, B.","files":["retry.mjs"]},
+    {"id":"verify","guest":"host","needs":["baseline","retry.mjs","retry.test.mjs"],"task":"Inspect the fix and tests. Test both versions and report the recorded request IDs."}
   ],
   "max_calls": 3,
   "wait_ms": 0
@@ -52,8 +54,8 @@ For example, a Codex host could preview this `symposion_team` request in the pro
 
 1. Check the plan locally. The default is preview. Only set `run: true` when the team, workspace, data sharing and provider quota are authorized. Specify a stable room ID to guard against duplicate requests.
 2. With `wait_ms: 0`, the host can reproduce the bug while two guests work. A running snapshot may already have an `inbox`. Match its input IDs to `tasks` for summaries and paths. Complete ready tasks in this conversation. Use the original connection to submit host work while other branches run. A reconnected host can read results immediately and submit once the worker releases the lease. Send a result via `symposion_continue` with `room_id`, `run: true` and `answers`. Each answer contains `id`, a concise `summary` (up to 240 characters), and a nonempty `body` (up to 1 MiB). If the task has `delegateTo`, include one `request` of 1–399 characters. A peer cannot add clients, grant access or change the graph.
-3. To read progress, use `symposion_continue` with just `room_id` and optionally `wait_ms: 20000`. A positive wait of up to 30000 ms avoids busy polling. The initial response waits up to 10 seconds by default after launch. A running stdio job lives in a detached local worker. It publishes the replies and advances authorized branches even after disconnect. Status reads on a live job return immediately by default. When the host is needed, process the `inbox` rather than asking the user to relay. After a wait expires, keep the returned room ID and read the same room. No retry is needed. A host must still verify deliveries.
-4. To retrieve only one result, call `symposion_continue` with `{"room_id":"album-fix","read_task":"fix.mjs"}`. Use `offset: nextOffset` for another chunk of up to 4096 Unicode characters. This read never launches a client. Check the content before using it, especially code and commands.
+3. To read progress, use `symposion_continue` with just `room_id` and optionally `wait_ms: 20000`. A positive wait of up to 30000 ms avoids busy polling. The initial response waits up to 10 seconds by default after launch. A running stdio job lives in a detached local worker. It publishes the replies and advances authorized branches even after disconnect. Status reads on a live job return immediately by default. When the host is needed, process the `inbox` rather than asking the user to relay. If the wait expires while the job is still running, read the same room again. For example, `{"room_id":"retry-fix","wait_ms":20000}` waits up to 20 seconds without restarting the job or extending its execution deadline. A host must still verify deliveries.
+4. To retrieve only one result, call `symposion_continue` with `{"room_id":"retry-fix","read_task":"retry.mjs"}`. Use `offset: nextOffset` for another chunk of up to 4096 Unicode characters. This read never launches a client. Check the content before using it, especially code and commands.
 5. Finish every requested deliverable. A `complete` status means all replies were recorded. Verification still belongs to the host. Preserve disagreements and report incomplete work honestly. The room's `BANQUET.md` contains the record, and `artifacts/team/` contains separate deliverables. The orchestrator does not apply patches to the project or run model-generated code.
 
 ### Task contract
@@ -73,11 +75,11 @@ A failed task blocks its descendants. Independent tasks keep running. Inspect th
 The CLI uses the same engine. The [three-client example](./examples/team.json) previews three separate assignments and returns acceptance work to the host on execution. CLI plan limits use `maxCalls`, `maxPromptBytes`, `maxTotalBytes` and `concurrency`. The CLI timeout uses `--timeout`. The MCP timeout uses `timeout_seconds`. Use MCP for plans with `spec` or conditional reviewers.
 
 ```sh
-node bin/symposion.mjs team --workspace examples --plan examples/team.json --id photo-trio --json
+node bin/symposion.mjs team --workspace examples --plan examples/team.json --id retry-team --json
 node bin/symposion.mjs team --help
 ```
 
-Add `--run` to the preview to dispatch. Continue with `team --resume --id photo-trio` and optional `--answers answers.json`. Include `--run` to save and continue. A CLI run exits 0 on completion, 1 for unfinished work including a host inbox, and 2 on request error. Previews exit 0 for valid requests.
+Add `--run` to the preview to dispatch. Continue with `team --resume --id retry-team` and optional `--answers answers.json`. Include `--run` to save and continue. A CLI run exits 0 on completion, 1 for unfinished work including a host inbox, and 2 on request error. Previews exit 0 for valid requests.
 
 
 ## Agent CLI
@@ -86,9 +88,9 @@ Add `--run` to the preview to dispatch. Continue with `team --resume --id photo-
 node bin/symposion.mjs --version --json
 node bin/symposion.mjs describe --json
 node bin/symposion.mjs ask --help
-printf '%s\n' 'What evidence would disprove the need for an undo window?' | \
+printf '%s\n' 'In retry.mjs, could retrying A after a lost reply charge twice? Show a minimal in-memory test that also checks a separate request B.' | \
   node bin/symposion.mjs ask --goal - --guests codex,critic:claude \
-    --id undo-review --workspace examples --max-prompt-bytes 16000 --timeout 180 --json
+    --id retry-review --workspace examples --max-prompt-bytes 16000 --timeout 180 --json
 ```
 
 These commands launch no clients and create no rooms. `--version --json` reports `name` and `version`. `describe` returns JSON with those fields plus `schemaVersion`, `adapters` and `commands`. Inspect `commands.ask` for options, defaults, effects, output fields and exit codes. An enabled adapter may still lack an executable, login, model access or quota.
@@ -136,13 +138,13 @@ A round report contains `schemaVersion`, `ok`, `mode`, the resolved `workspace`,
 For the example above, after an approved run, inspect the results and preview a follow-up with the same handle and runtime.
 
 ```sh
-node bin/symposion.mjs read undo-review --json
-node bin/symposion.mjs usage undo-review --json
-node bin/symposion.mjs summon undo-review --runtime claude --as critic --compact \
-  --instruction "Which observation would change your recommendation?" --dry-run --json
+node bin/symposion.mjs read retry-review --json
+node bin/symposion.mjs usage retry-review --json
+node bin/symposion.mjs summon retry-review --runtime claude --as critic --compact \
+  --instruction "Which test would catch a fix that also blocks a separate request B?" --dry-run --json
 ```
 
-Remove `--dry-run` for one authorized follow-up. If a client paused on quota, wait for a reset and clear that pause with `node bin/symposion.mjs resume undo-review --as critic`. This preserves the cursor and thread without submitting another request. To retry only a missing independent answer, preview `summon` with `--blind --dry-run` first.
+Remove `--dry-run` for one authorized follow-up. If a client paused on quota, wait for a reset and clear that pause with `node bin/symposion.mjs resume retry-review --as critic`. This preserves the cursor and thread without submitting another request. To retry only a missing independent answer, preview `summon` with `--blind --dry-run` first.
 
 ## Offline Echo walkthrough
 
@@ -163,15 +165,15 @@ This POSIX shell example uses a fresh temporary store. Echo simulates two guests
 )
 ```
 
-See [Community adapters](./ADAPTERS.md) for the Echo protocol and offline fixtures. For a scripted review with real local assertions, run `node examples/demo.mjs`.
+See [Community adapters](./ADAPTERS.md) for the Echo protocol and offline fixtures. For a scripted review, run `node examples/demo.mjs`. The demo checks the in-memory ledger with real assertions. It sends no payment requests and makes no model calls.
 
 ## Work in an existing room
 
 Use `host` when you need to pin material before the first review. These commands create a local room, pin a source file and preview three ways to invite clients.
 
 ```sh
-node bin/symposion.mjs host trial --goal "Can a post lose its shared photo?" --home .trial
-node bin/symposion.mjs pin trial examples/photo.mjs --home .trial
+node bin/symposion.mjs host trial --goal "Could retrying a request after a lost reply charge twice in this in-memory ledger?" --home .trial
+node bin/symposion.mjs pin trial examples/retry.mjs --home .trial
 node bin/symposion.mjs blind trial --guests codex,claude --dry-run --home .trial --json
 node bin/symposion.mjs summon trial --runtime claude --compact --dry-run --home .trial --json
 node bin/symposion.mjs relay trial --between codex,claude --turns 2 --directed --dry-run --home .trial --json
@@ -209,7 +211,7 @@ Full-mode `setup --client codex --apply` also configures automatic approval for 
 3. Preview `symposion_blind_round` for an existing room in the same store. Check the workspace, providers and guest handles before launch.
 
 ```json
-{"room_id":"undo-review","guests":["codex","critic:claude"],"dry_run":true,"max_prompt_bytes":16000}
+{"room_id":"retry-review","guests":["codex","critic:claude"],"dry_run":true,"max_prompt_bytes":16000}
 ```
 
 Use `symposion_summon` for one follow-up. It also accepts `compact` and `blind_round`. It requests read access by default. Explicit `access: "edit"` permits edits on supported non-blind turns. Check `symposion_read` for replies and `symposion_status` for usage, objections and decisions. See [agent instructions](./skill/SKILL.md) for revisions and conclusions.

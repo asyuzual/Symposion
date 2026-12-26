@@ -8,7 +8,7 @@ On macOS or Linux, put the official `@deepseek-ai/dsh` npm command on PATH and r
 
 ```sh
 node bin/symposion.mjs adapters
-node bin/symposion.mjs ask --guests dsh,claude --goal "Who would pay for this?" --json
+node bin/symposion.mjs ask --workspace examples --guests dsh,claude --goal "In retry.mjs, could retrying a request after a lost reply charge twice?" --json
 ```
 
 **看到名字，说明找到了程序。** 真正提问前，请确认 [DSH 无界面模式](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/bundle/headless/README.zh.md#credentials)能用。它默认不沿用桌面登录。会饮不转交终端里的 API 密钥，DSH 自己仍会读取工作目录或 `$DSH_HOME` 下的 `.env`，可能产生费用。确认后给上面的 `ask` 加 `--run`。
@@ -59,10 +59,10 @@ For a peer that accepts [v1 tasks](./protocol/README.md), register `{"demo":{"v"
 | Channel | JSON over UTF-8 |
 | --- | --- |
 | stdin | One request per process. `schemaVersion` is `1`, `access` is `"read"`. Send `prompt` to your agent. `handle` identifies the seat. `model` and `effort` may be null. `schema` describes a structured answer. |
-| stdout | Exit successfully with one object, e.g. `{"status":"complete","text":"Two posts can share a file."}`. For a structured answer, serialize the object matching `schema` into the `text` string. Optional fields include `model` and per-turn `usage`. |
+| stdout | Exit successfully with one object, e.g. `{"status":"complete","text":"Retry A after a lost reply. The ledger should record A once and still accept B."}`. For a structured answer, serialize the object matching `schema` into the `text` string. Optional fields include `model` and per-turn `usage`. |
 | Errors | Return `{"status":"quota"}` to pause, or `{"status":"failed"}` on failure. Keep logs on stderr. Extra stdout, incomplete JSON, blank answers and nonzero exits cannot publish a reply. |
 
-程序每轮启动一次，从标准输入读 JSON，把 `prompt` 交给自己的 Agent。标准输出只写一个 JSON 对象，例如 `{"status":"complete","text":"两篇帖子可能共用同一张图。"}`。日志写到标准错误。追问由会饮附上这次允许看到的上下文。
+程序每轮启动一次，从标准输入读 JSON，把 `prompt` 交给自己的 Agent。标准输出只写一个 JSON 对象，例如 `{"status":"complete","text":"请求 A 的回复丢失后重试，账本应只记一次 A，另一个请求 B 仍应入账。"}`。日志写到标准错误。追问由会饮附上这次允许看到的上下文。
 
 The host selects commands. Rooms and model replies can only name configured guests. The launcher runs without a shell, filters inherited variables and limits time and output. This protocol is stateless. No native session is resumed. Use a smaller room if the visible transcript exceeds 200 messages.
 

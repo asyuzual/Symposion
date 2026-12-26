@@ -35,9 +35,11 @@ Identify the user's question, chosen clients and permitted workspace. Ask review
 
 ```sh
 node bin/symposion.mjs describe --json
-node bin/symposion.mjs ask --id photo-review --workspace examples --guests codex,claude \
-  --goal "In photo.mjs, can deleting one post break another post's image?" --json
+node bin/symposion.mjs ask --id retry-review --workspace examples --guests codex,critic:claude \
+  --goal "In retry.mjs, could retrying A after a lost reply charge twice? Show a minimal in-memory test that also checks a separate request B." --json
 ```
+
+Run `node examples/demo.mjs` to check the [in-memory ledger](../examples/retry.mjs) offline. By default the retry records A twice. With the ID check enabled, A and B each appear once. How long the customer should wait is a separate decision for the owner.
 
 Adapt the example to the task. Pipe a longer question to `--goal -`. A guest is a runtime or `handle:runtime[:model]`. Check `workspace`, `plans`, provider, model hint and prompt size. This preview creates no room and cannot establish login, entitlement or quota. The [Echo walkthrough](../USAGE.md#offline-echo-walkthrough) exercises the workflow offline.
 
@@ -57,10 +59,10 @@ Parse `ask --json` stdout separately from stderr diagnostics. Exit 0 means previ
 Keep `--id` and the store stable across retries. Existing rooms reject duplicate requests. Inspect the room before taking further action. After a quota reset, `symposion_resume` clears the pause without launching a turn.
 
 ```sh
-node bin/symposion.mjs read photo-review --json
-node bin/symposion.mjs usage photo-review --json
-node bin/symposion.mjs summon photo-review --runtime claude --as claude \
-  --instruction "Name a test that would disprove this fix." --dry-run --json
+node bin/symposion.mjs read retry-review --json
+node bin/symposion.mjs usage retry-review --json
+node bin/symposion.mjs summon retry-review --runtime claude --as critic \
+  --instruction "Which test would catch a fix that also blocks a separate request B?" --dry-run --json
 ```
 
 Use the returned `roomId` and the original handle and runtime. Remove `--dry-run` for an approved follow-up. Prefer one focused question before considering a bounded relay.

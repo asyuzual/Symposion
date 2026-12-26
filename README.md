@@ -1,86 +1,69 @@
 # Symposion · 会饮
 
-[简体中文](./README.zh-CN.md) · [CLI and MCP reference](./USAGE.md) · [MIT license](./LICENSE)
+[简体中文](./README.zh-CN.md) · [CLI & MCP](./USAGE.md) · [MIT license](./LICENSE)
 
-Symposion coordinates Codex, Claude Code and Antigravity on your machine through a **CLI and a stdio MCP server**. Get independent answers to one question or split a job among models without copying messages between chats.
+https://github.com/user-attachments/assets/b5f947b3-866f-4ea1-8451-2a222f497bf6
 
-Suppose two posts share a photo. Deleting one breaks the image on the other. Claude can draft a fix while Antigravity writes a regression test. Your current assistant can reproduce the bug, check both contributions and report back in the same conversation.
+I pay for ChatGPT, Claude and Gemini.
 
-Symposion 0.5.0 can check JSON rules locally without calling a model. For tasks that need judgment, [adaptive dispatch](./protocol/ADAPTIVE.md) selects from approved clients and adds a reviewer when risk or disagreement warrants it.
+Sometimes I ask all three about a project. Then I copy Claude’s answer into ChatGPT, take ChatGPT’s objections over to Gemini, and paste them in.
 
-## Start with a free preview
+Or Gemini has a good idea and I want Codex to build it. More copying and pasting.
 
-Use Node.js 22.13 or newer. Run this in your project directory. The preview needs no model clients or provider quota.
+Time to give Ctrl+C and Ctrl+V a break.
 
-```sh
-npm install -g symposion@0.5.0
-symposion --version
-symposion ask --goal "When can deleting a post remove a shared photo?" \
-  --guests codex,claude --workspace . --id photo-review --json
-```
+Symposion is a lightweight MCP tool that brings the agents on your computer to the same table.
 
-Look for `"mode":"preview"` and two entries in `plans`. Each shows the provider and prompt size in bytes. For simulated replies, try the [offline Echo walkthrough](./USAGE.md#offline-echo-walkthrough).
+It’s a local-first **AI council** for Codex, Claude Code, Antigravity and DeepSeek Harness. The MCP server lets you ask for a second opinion without leaving your coding agent.
 
-To run the review, install and sign in to the selected CLIs. Add `--run` to the `ask` command only if both clients may read the current directory, send data to their providers and use your quota. Each gets the same question in a fresh session without the other’s answer.
+## How do I use it?
 
-Only a live run creates a **room**, the local record of the review. Open the returned `BANQUET.md` path or inspect replies and usage by room ID.
+You can ask your agent directly.
 
-```sh
-symposion read photo-review
-symposion usage photo-review
-```
+> Install [Symposion](https://github.com/asyuzual/Symposion) as an MCP server and bring Claude and Gemini in to discuss this project.
 
-## Connect your assistant over MCP
+They each take a first look on their own. Then they read each other’s answers, challenge what they disagree with and sometimes change their minds.
 
-The assistant running the conversation is the **host**. For Codex, preview the change and inspect the generated launch settings.
+Jump in whenever you like, or catch up later in the [discussion notes](./examples/BANQUET.md).
 
-```sh
-symposion setup --client codex
-symposion config-snippets --json
-```
+## What about that idea Gemini had?
 
-Run `symposion setup --client codex --apply` to back up and update the configuration, then restart Codex. Other targets include `claude-code` (project `.mcp.json`), `claude-desktop` (macOS) and `antigravity`. For [manual setup](./USAGE.md#stdio-mcp), use the absolute paths in the snippets to launch `symposion mcp` over stdio.
+> I like Gemini’s idea. Show me the plan first. Once I give you the go-ahead, have Codex build it while Claude comes up with a few ways to break it. Try them out. If Claude and Codex disagree, have them compare notes. Then tell me what you found.
 
-### Split the work in one chat
+They can [work in parallel](./USAGE.md#one-chat-team-work). I get to stay in the same chat.
 
-Open the [sample project](./examples/photo.mjs) in the connected assistant and try this request.
+## Can Claude and Codex review the same change?
 
-> Use Symposion to investigate the shared photo bug in `photo.mjs`. Show me the plan and files to share, then wait for approval. Reproduce the bug while Claude proposes a fix and Antigravity writes regression tests. Check that the tests fail on the original and pass on the fix. Report any gaps.
+> Ask Claude and Codex to review this retry loop independently. Could it charge someone twice? If they disagree, ask for the smallest test that would settle it.
 
-In the default MCP profile, the [team workflow](./USAGE.md#one-chat-team-work) starts with a `symposion_team` preview. Once approved, independent tasks run in parallel. The host checks the results when both arrive. If you see `running`, keep the returned `roomId`. Work can continue after a disconnect. Pass that ID as `room_id` to `symposion_continue` to check progress.
+In a [blind round](./USAGE.md#stdio-mcp), each reviewer gets the same starting snapshot before seeing the other replies. Then they can challenge each other’s assumptions.
 
-From a source checkout, preview a [three-client plan](./examples/team.json) that also asks Codex for extra test cases.
+Some disagreements need a test. Others need a human decision. Symposion tracks them separately in [Markdown](./examples/BANQUET.md). Save a decision with a reason to revisit it, and a future discussion can bring it back **after** the first independent review.
+
+## Can I try it from the terminal?
+
+Symposion 0.5.1 comes with a CLI and a stdio MCP server. You’ll need Node.js 22.13 or newer.
 
 ```sh
-symposion team --workspace examples --plan examples/team.json --id photo-team
-```
-
-Check model IDs and shared files before adding `--run`. Symposion saves outputs under `artifacts/team/` in the room without applying patches or executing generated code. The host reviews the code and runs approved tests.
-
-### Optional compact MCP profile
-
-Print the [compact configuration](./protocol/INCREMENTAL.md) without changing your host settings.
-
-```sh
+npm install -g symposion@0.5.1
 symposion config-snippets --compact --json
+symposion ask --goal "Could this retry loop charge someone twice?" --guests claude,codex
 ```
 
-Configure the host to run `symposion mcp --compact` using the generated paths, then reconnect. The 17 individual tools become three groups. Use `symposion_work` for `auto`, `team` and `continue`, `symposion_room` for room operations and `symposion_invite` for `summon` and `blind_round`.
+The second command prints the [MCP settings](./USAGE.md#stdio-mcp). Add the matching entry to your agent’s configuration and reconnect.
 
-Select the operation with `op` and put its parameters in `args`. For example, call `symposion_room` with `{"op":"list_rooms","args":{}}` to list rooms. Omit `args` for help, as in `symposion_work` with `{"op":"team"}`.
+The [`ask` command](./USAGE.md#agent-cli) gives you a preview without calling either model. Add `--run` when you’re ready to share files from the current directory and use your quota.
 
-## Permissions and limits
+## Another subscription?
 
-- **Check launch defaults.** `ask` and `team` preview by default. For `blind`, `summon` and `relay`, add `--dry-run` to preview. In the full MCP profile, pass `dry_run: true` to `symposion_blind_round` and `symposion_summon` to prevent a live call.
-- **Choose the workspace carefully.** Clients may send prompts, files and tool results to providers. A task’s file list does not restrict filesystem access. Keep secrets outside the workspace and protect the local room store.
-- **Check [provider usage](./USAGE.md#usage-and-quota).** Symposion is free and open source. Each client’s billing rules apply, even to some failed calls. Token reports may be incomplete. Check your provider’s account records for actual charges.
+Symposion is free and open source. It works with the official clients you’re already signed in to. Each client’s [usage limits and billing](./USAGE.md#usage-and-quota) still apply.
 
-## Upgrading and resuming work
+## Why Symposion?
 
-Running `symposion` with no arguments displays help. Start the [Chinese text interface](./protocol/CHAT.md) with `symposion chat --workspace .`. Review the preview before entering `/确认 REV` with the displayed revision. Use `/继续` to retrieve the result.
+More than two thousand years ago, Plato wrote the *Symposium*. A group of friends got together over wine and took turns talking about love.
 
-To recover tasks saved in [working memory](./protocol/WORK-MEMORY.md) without launching a model, use `symposion wake --workspace .`.
+Today we can pull up a few chairs for our AIs.
 
-Before upgrading, stop older processes and back up your store (usually `~/.symposion`). Keep the same `--home` path across the CLI and MCP host. If the host points to an older installation, preview and apply setup again, then restart it.
+Let’s get pedaling.
 
-[Adaptive reviews](./protocol/ADAPTIVE.md) · [Verification and handoffs](./protocol/MCP.md) · [Reusable local methods](./protocol/LAB.md) · [Client adapters](./ADAPTERS.md)
+Built by [asyuzual](https://asyuzual.com/)

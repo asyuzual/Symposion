@@ -59,4 +59,4 @@ An attempt log records launches without prompts. An interrupted attempt can lack
 
 ## Where to verify it
 
-See the [client contract](./ADAPTERS.md), [usage guide](./USAGE.md) and [source tests](https://github.com/asyuzual/Symposion/tree/v0.5.0/test). Run `npm test` in the source checkout. The suite covers round visibility, pins, cursors, launch checks, scheduling, worker recovery and v1 review.
+See the [client contract](./ADAPTERS.md), [usage guide](./USAGE.md) and [source tests](https://github.com/asyuzual/Symposion/tree/v0.5.1/test). Run `npm test` in the source checkout. The suite covers round visibility, pins, cursors, launch checks, scheduling, worker recovery and v1 review.

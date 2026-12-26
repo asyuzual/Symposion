@@ -1,6 +1,6 @@
 {
   "name": "symposion",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "会饮 · CLI and stdio MCP server for parallel tasks, peer handoffs and independent reviews with Codex, Claude Code and Antigravity.",
   "type": "module",
   "bin": {
