@@ -2,7 +2,9 @@
 
 [简体中文](./README.zh-CN.md) · [CLI & MCP](./USAGE.md) · [MIT license](./LICENSE)
 
-https://github.com/user-attachments/assets/b5f947b3-866f-4ea1-8451-2a222f497bf6
+
+https://github.com/user-attachments/assets/0cc86466-08f5-45b3-885d-dbc0fe16a779
+
 
 I pay for ChatGPT, Claude and Gemini.
 
