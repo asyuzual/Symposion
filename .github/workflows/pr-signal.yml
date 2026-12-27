@@ -1,0 +1,13 @@
+name: PR signal
+run-name: "Contribution PR #${{ github.event.pull_request.number }}"
+on:
+  pull_request:
+    types: [opened, reopened, edited, synchronize, ready_for_review, converted_to_draft, closed]
+permissions: {}
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Wake the trusted metadata workflow without checking out any code
+        run: echo "PR metadata changed."
