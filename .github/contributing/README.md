@@ -32,7 +32,7 @@ One tracking comment records approval, claim and PR independently of GitHub assi
 - 代码 PR 的描述应有且只有一行 `Issue: #42`。检查同一仓库的开放 Issue、维护者批准和认领人登录名。正式 PR 进入 review，转回草稿、解除关联或关闭 PR 回到 claimed。一个 Issue 同时只跟踪一个正式 PR。PR 评论显示上次检查的快照。Issue 状态变化后，编辑 PR 描述或推送一次即可刷新。
 - [表单](../ISSUE_TEMPLATE)可能在新标签建立前跳过缺失的标签，故脚本还识别标题前缀。未匹配的故障可在 Actions 中查看。遇到中断，先读原讨论记录，再重新运行事件或发一条新指令。不要直接补状态标签代替批准。
 - PR 事件先触发无写权限、无检出的 [PR signal](../workflows/pr-signal.yml)。默认分支通过 workflow_run 接收通知，重新查询仓库内的 PR 并核对来源仓库、分支和提交。不会加载 PR 代码、缓存或产物。Fork 首次运行可能需人工确认。若 PR 存在合并冲突，先解决冲突并重新推送，保证 pull_request 事件能触发。
-- [元数据工作流](../workflows/contributions.yml)只读默认分支中的受信脚本，通过 REST 操作本仓库的标签与评论。禁止检出 PR 分支、运行提交者的脚本、下载其产物或共用缓存。权限为 contents 读、issues 写、pull-requests 读。GitHub.com [并发队列](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)串行处理，最多 100 个待执行事件。异常高峰后请核查状态。
+- [元数据工作流](../workflows/contributions.yml)只读默认分支中的受信脚本，通过 REST 操作本仓库的标签与评论。禁止检出 PR 分支、运行提交者的脚本、下载其产物或共用缓存。权限为 contents 读、issues 写。只有受信任的 pr-comment 任务额外获得 pull-requests 写权限，用于维护 PR 提醒。GitHub.com [并发队列](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)串行处理，最多 100 个待执行事件。异常高峰后请核查状态。
 - [离线 CI](../workflows/offline.yml)用独立的只读 runner 跑 PR 代码，不携带写令牌、模型密钥或订阅配置。新贡献者的 Fork 可能需要维护者先在 GitHub 审查并确认运行。普通工作流权限不能代替审阅。
 - 维护者本地可从仓库根目录运行 `npm run test:contributions`。测试用内存模拟 GitHub，不会向仓库发评论。回退时先停用 Contribution desk，保留历史评论，手动核对讨论；离线测试可独立保留。
 

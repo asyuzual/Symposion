@@ -11,7 +11,8 @@ async function request(method, path, body) {
       "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!res.ok) throw Object.assign(new Error("GitHub metadata request failed: " + method + " " + res.status),
+  if (!res.ok) throw Object.assign(new Error("GitHub metadata request failed: " + method + " " + res.status +
+    " (accepted permissions: " + (res.headers.get("x-accepted-github-permissions") ?? "unspecified") + ")"),
     { status: res.status });
   return res.status === 204 ? null : res.json();
 }
