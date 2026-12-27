@@ -5,8 +5,9 @@ on:
     types: [opened, edited, reopened, closed]
   issue_comment:
     types: [created, edited, deleted]
-  pull_request_target:
-    types: [opened, reopened, edited, synchronize, ready_for_review, converted_to_draft, closed]
+  workflow_run:
+    workflows: ["PR signal"]
+    types: [completed]
 
 # Only maintain GitHub metadata. Never fetch a contributor's tree, artifacts or cache.
 permissions:

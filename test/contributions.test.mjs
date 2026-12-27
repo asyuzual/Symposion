@@ -81,14 +81,20 @@ function fixture() {
     await send(c,"created",ticket);
     return c;
   };
+  const signal = (number, overrides = {}) => run("workflow_run", {
+    repository: { id: 10 },
+    workflow_run: { event: "pull_request", path: ".github/workflows/pr-signal.yml", conclusion: "success",
+      head_repository: {id: 11}, head_branch: "topic", head_sha: "abc",
+      display_title: "Contribution PR #" + number, pull_requests: [{number}], ...overrides },
+  });
   const link = (changes = {}, number = 5) => {
-    prs.set(number,{number,state:"open",draft:false,user:user("alex"),body:"Issue: #1",changed_files:1,
+    prs.set(number,{number,base:{repo:{id:10}},head:{repo:{id:11},ref:"topic",sha:"abc"},state:"open",draft:false,user:user("alex"),body:"Issue: #1",changed_files:1,
       files:[{filename:"src/team.mjs"}],...prs.get(number),...changes});
-    return run("pull_request_target",{number});
+    return signal(number);
   };
   const state = (n=1) => JSON.parse(notes(n)[0].body.split(" -->")[0].slice("<!-- symposion-desk-v1 ".length));
   const phase = (n=1) => status(state(n));
-  return {api,permissions,existing,writes,issue,one,comment,comments,notes,sync,send,say,link,state,phase};
+  return {api,permissions,existing,writes,issue,one,comment,comments,notes,sync,send,say,link,signal,state,phase};
 }
 
 test("forms cover every category and area, with type and discussion labels",()=>{
@@ -262,4 +268,23 @@ test("stale scope and cross-issue command deliveries cannot approve a new issue"
   assert.equal(await f.send(c, "created", old), "Stale command");
   assert.equal(await f.send(c, "created", f.issue(2)), "Stale command");
   assert.equal(f.writes.length, 0);
+});
+
+test("fork signals require matching repository, head ref, SHA and workflow metadata", async () => {
+  const f = fixture();
+  await f.link({body:""});
+  const count = f.writes.length;
+  for (const change of [
+    {event:"push"}, {path:"other.yml"}, {conclusion:"failure"}, {head_repository:{id:8}},
+    {head_branch:"other"}, {head_sha:"old"}, {pull_requests:[{number:99}]},
+    {display_title:"Contribution PR #5 /ready"}, {head_repository:null},
+  ]) {
+    assert.notEqual(await f.signal(5, change), "Discussion required");
+    assert.equal(f.writes.length, count);
+  }
+  await f.say("owner","/ready");
+  await f.say("alex","/claim");
+  await f.link({body:"Issue: #1"});
+  assert.equal(await f.signal(5, {pull_requests:[]}), "PR linked");
+  assert.equal(f.phase(), "review");
 });

@@ -139,9 +139,19 @@ export async function desk(request, event, payload, extra = "") {
     return "Issue updated";
   }
 
-  if (event !== "pull_request_target") throw Error("Unsupported trigger");
-  const number = payload.number;
-  const pr = await get("/pulls/" + number);
+  if (event !== "workflow_run") throw Error("Unsupported trigger");
+  // Only consume GitHub metadata. An untrusted run title is a lookup hint for
+  // forks without pull_requests entries, never proof of identity or approval.
+  const run = payload.workflow_run;
+  if (run.event !== "pull_request" || run.path !== ".github/workflows/pr-signal.yml" ||
+      run.conclusion !== "success" || !run.head_repository?.id || !payload.repository?.id ||
+      !run.head_branch || !run.head_sha) return "Ignored signal";
+  const number = Number(/^Contribution PR #([1-9][0-9]{0,8})$/.exec(run.display_title)?.[1]);
+  if (!number || (run.pull_requests?.length && !run.pull_requests.some(p => p.number === number)))
+    return "Unverified signal";
+  const pr = await optional("/pulls/" + number);
+  if (!pr || pr.base.repo.id !== payload.repository.id || pr.head.repo?.id !== run.head_repository.id ||
+      pr.head.ref !== run.head_branch || pr.head.sha !== run.head_sha) return "Stale or unrelated PR";
   const previous = await note(number);
   const linked = issueNumber(pr.body);
   let required = pr.state === "open";
