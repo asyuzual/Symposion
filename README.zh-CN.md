@@ -52,6 +52,12 @@ symposion ask --goal "这段重试逻辑有没有可能重复扣款？" --guests
 
 会饮免费、开源。直接使用你已经登录的官方客户端和已有的订阅额度，无需额外配置 API Key。
 
+## 想一起做会饮？
+
+发现会饮漏掉了一个“不”字？一份能复现问题的小例子就很有用。改代码前，请先在 Issue 里和维护者聊聊，等 `/ready` 后再 `/claim` 认领。
+
+[贡献指南](https://github.com/asyuzual/Symposion/blob/main/CONTRIBUTING.zh-CN.md) · [提交案例或想法](https://github.com/asyuzual/Symposion/issues/new/choose) · [寻找可以认领的任务](https://github.com/asyuzual/Symposion/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22status%3A%20ready%22)
+
 ## 为什么叫会饮？
 
 两千多年前，柏拉图写了一本《会饮篇》。一群人聚在一起，喝着酒，各自谈论什么是爱。

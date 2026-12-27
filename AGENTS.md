@@ -58,3 +58,7 @@ npm test
 Use fixture clients and disposable stores in tests. The default protocol checker runs the two bundled peers and needs Python 3 for the Python example. `scripts/replay-folio.mjs` counts bytes locally. The older CLI benchmark launches real clients and can consume quota.
 
 For manual checks, `node bin/symposion.mjs config-snippets` prints configuration. `doctor --json` and `setup` may invoke local version and login checks. Setup previews changes until `--apply` and backs up existing client files on update.
+
+## Community contributions
+
+Read [CONTRIBUTING.md](./CONTRIBUTING.md) before proposing code. Use an issue to agree on scope before implementation. Run `npm run test:contributions` for changes to the [contribution desk](./.github/contributing/README.md) and `npm run test:cases` for [data-only regressions](./test/cases/README.md). Keep metadata automation separate from untrusted PR code.

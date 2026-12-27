@@ -1,0 +1,6 @@
+{
+  "goal": "Save the draft, keep it private",
+  "quotes": ["Save the draft", "keep it private"],
+  "expected": "covered",
+  "why": "Both requirements are quoted. The comma separates them."
+}

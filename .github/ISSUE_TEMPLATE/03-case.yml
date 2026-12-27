@@ -1,0 +1,47 @@
+name: "分享案例 / Case"
+description: "用脱敏材料说明遗漏、误判或协作失败。 · Share a reproducible example."
+title: "[case] "
+labels: ["case", "status: discussion"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先搜索已有讨论。代码改动请等维护者在此回复 `/ready`，再发 `/claim` 认领。
+        Search existing issues first. For code, wait for a maintainer's `/ready` before posting `/claim`.
+        请勿公开密钥、私有对话或原始日志。Keep credentials, private chats and raw logs out of public issues.
+  - type: dropdown
+    id: area
+    attributes:
+      label: "涉及领域 / Area"
+      options:
+        - "unsure · 暂不确定"
+        - "core · 核心 / CLI / MCP"
+        - "scheduling · 调度"
+        - "protocol · 协议"
+        - "adapters · 工具接入"
+        - "memory · 记忆与交接"
+        - "evaluation · 验收与评测"
+      default: 0
+    validations:
+      required: true
+  - type: textarea
+    id: input
+    attributes:
+      label: "目标和最小输入 / Goal and input"
+      description: "用虚构材料保留关键条件。 · Preserve the key constraint with synthetic data."
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: "实际发生了什么 / Observed result"
+      description: "遗漏、分歧或误判在哪里？ · What was missed?"
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: "正确结果和依据 / Expected result and evidence"
+      description: "怎样独立检查？没有标准答案时注明分歧。 · How would someone else verify it?"
+    validations:
+      required: true

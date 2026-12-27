@@ -1,0 +1,40 @@
+name: "使用交流 / Question"
+description: "分享经验或询问用法。 · Ask how something works."
+title: "[question] "
+labels: ["question", "status: discussion"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先搜索已有讨论。代码改动请等维护者在此回复 `/ready`，再发 `/claim` 认领。
+        Search existing issues first. For code, wait for a maintainer's `/ready` before posting `/claim`.
+        请勿公开密钥、私有对话或原始日志。Keep credentials, private chats and raw logs out of public issues.
+  - type: dropdown
+    id: area
+    attributes:
+      label: "涉及领域 / Area"
+      options:
+        - "unsure · 暂不确定"
+        - "core · 核心 / CLI / MCP"
+        - "scheduling · 调度"
+        - "protocol · 协议"
+        - "adapters · 工具接入"
+        - "memory · 记忆与交接"
+        - "evaluation · 验收与评测"
+      default: 0
+    validations:
+      required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: "想了解什么 / Question"
+      description: "你想完成什么？卡在哪里？ · What are you trying to do?"
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: "已尝试 / Tried so far"
+      description: "可以附上已脱敏的简短示例。 · A short, sanitized example helps."
+    validations:
+      required: false

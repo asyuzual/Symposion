@@ -1,0 +1,47 @@
+name: "新想法 / Proposal"
+description: "讨论一项能力或设计取舍。 · Discuss a feature or trade-off."
+title: "[proposal] "
+labels: ["proposal", "status: discussion"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先搜索已有讨论。代码改动请等维护者在此回复 `/ready`，再发 `/claim` 认领。
+        Search existing issues first. For code, wait for a maintainer's `/ready` before posting `/claim`.
+        请勿公开密钥、私有对话或原始日志。Keep credentials, private chats and raw logs out of public issues.
+  - type: dropdown
+    id: area
+    attributes:
+      label: "涉及领域 / Area"
+      options:
+        - "unsure · 暂不确定"
+        - "core · 核心 / CLI / MCP"
+        - "scheduling · 调度"
+        - "protocol · 协议"
+        - "adapters · 工具接入"
+        - "memory · 记忆与交接"
+        - "evaluation · 验收与评测"
+      default: 0
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: "想解决什么 / Problem"
+      description: "谁在哪一步遇到困难？ · Who gets stuck, and where?"
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: "你的想法 / Approach"
+      description: "希望会饮怎么做？有哪些取舍？ · How should this work? What trade-offs matter?"
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: "如何判断有效 / Acceptance"
+      description: "举一个可以验证的例子。 · Give a testable example."
+    validations:
+      required: false

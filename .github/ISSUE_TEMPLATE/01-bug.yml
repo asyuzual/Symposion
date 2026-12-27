@@ -1,0 +1,47 @@
+name: "报告问题 / Bug"
+description: "复现一次异常或回归。 · Reproduce a failure or regression."
+title: "[bug] "
+labels: ["bug", "status: discussion"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先搜索已有讨论。代码改动请等维护者在此回复 `/ready`，再发 `/claim` 认领。
+        Search existing issues first. For code, wait for a maintainer's `/ready` before posting `/claim`.
+        请勿公开密钥、私有对话或原始日志。Keep credentials, private chats and raw logs out of public issues.
+  - type: dropdown
+    id: area
+    attributes:
+      label: "涉及领域 / Area"
+      options:
+        - "unsure · 暂不确定"
+        - "core · 核心 / CLI / MCP"
+        - "scheduling · 调度"
+        - "protocol · 协议"
+        - "adapters · 工具接入"
+        - "memory · 记忆与交接"
+        - "evaluation · 验收与评测"
+      default: 0
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "最小复现 / Steps"
+      description: "从哪条命令或操作开始？优先用假数据。 · Use a small, synthetic example."
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: "预期与实际 / Expected and actual"
+      description: "哪一步偏离了预期？ · What went wrong?"
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: "环境 / Versions"
+      description: "会饮、系统、Node 和客户端版本。 · Symposion, OS, Node and client versions."
+    validations:
+      required: false

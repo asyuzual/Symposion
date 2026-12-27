@@ -42,3 +42,4 @@ npm pack --dry-run
 - [ ] Launch the generated full and compact stdio configurations. Check `initialize`, `tools/list`, preview defaults and the [offline v1 flow](./protocol/MCP.md).
 - [ ] Check that the source archive includes the tests and contributor guides. Inspect the npm tarball for the CLI, server, protocol, examples, skill and user documentation. Exclude local state, credentials, logs and client configuration from both.
 - [ ] Install the packed tarball in a disposable DSH Web profile, verify both invitation previews, then remove the plugin.
+- [ ] Review merged PRs and case reports for [contributor credit](./CONTRIBUTORS.md). Keep private details out of release notes.

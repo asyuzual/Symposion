@@ -5,3 +5,7 @@ node_modules/
 !.env.example
 
 dist/
+
+# Local rooms and transcripts
+.symposion/
+.agora/

@@ -17,6 +17,8 @@
     "test": "node --test test/*.test.mjs",
     "doctor": "node bin/symposion.mjs doctor",
     "demo": "node examples/demo.mjs",
+    "test:cases": "node --test test/community-cases.test.mjs test/coverage-cases.test.mjs",
+    "test:contributions": "node --test test/contributions.test.mjs test/community-cases.test.mjs",
     "test:adapters": "node --test test/adapters.test.mjs test/external.test.mjs test/dsh.test.mjs"
   },
   "keywords": [

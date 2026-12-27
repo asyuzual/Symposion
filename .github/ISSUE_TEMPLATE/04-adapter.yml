@@ -1,0 +1,47 @@
+name: "接入新工具 / Adapter"
+description: "讨论宿主、来宾或客户端接入。 · Propose a host or guest integration."
+title: "[adapter] "
+labels: ["adapter", "status: discussion"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先搜索已有讨论。代码改动请等维护者在此回复 `/ready`，再发 `/claim` 认领。
+        Search existing issues first. For code, wait for a maintainer's `/ready` before posting `/claim`.
+        请勿公开密钥、私有对话或原始日志。Keep credentials, private chats and raw logs out of public issues.
+  - type: dropdown
+    id: area
+    attributes:
+      label: "涉及领域 / Area"
+      options:
+        - "unsure · 暂不确定"
+        - "core · 核心 / CLI / MCP"
+        - "scheduling · 调度"
+        - "protocol · 协议"
+        - "adapters · 工具接入"
+        - "memory · 记忆与交接"
+        - "evaluation · 验收与评测"
+      default: 0
+    validations:
+      required: true
+  - type: textarea
+    id: client
+    attributes:
+      label: "工具与方向 / Tool and direction"
+      description: "工具调用会饮，还是会饮邀请工具？附公开接口文档。 · Which side initiates? Link public interface docs."
+    validations:
+      required: true
+  - type: textarea
+    id: boundary
+    attributes:
+      label: "权限与费用 / Access and cost"
+      description: "它需要哪些权限？会消耗什么额度？未知也可以写。 · Describe access, billing and unknowns."
+    validations:
+      required: true
+  - type: textarea
+    id: fixture
+    attributes:
+      label: "离线验证 / Offline check"
+      description: "能否用假输入回放成功、失败、限额？ · How could we simulate success, failure and quota?"
+    validations:
+      required: false

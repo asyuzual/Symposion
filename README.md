@@ -58,6 +58,12 @@ The [`ask` command](./USAGE.md#agent-cli) gives you a preview without calling ei
 
 Symposion is free and open source. It works with the official clients you’re already signed in to. Each client’s [usage limits and billing](./USAGE.md#usage-and-quota) still apply.
 
+## Want to contribute?
+
+A short example of a missed constraint helps. For code, discuss the change on an issue first. Wait for a maintainer’s `/ready`, then post `/claim`.
+
+[Contribution guide](https://github.com/asyuzual/Symposion/blob/main/CONTRIBUTING.md) · [Share a case or idea](https://github.com/asyuzual/Symposion/issues/new/choose) · [Find ready issues](https://github.com/asyuzual/Symposion/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22status%3A%20ready%22)
+
 ## Why Symposion?
 
 More than two thousand years ago, Plato wrote the *Symposium*. A group of friends got together over wine and took turns talking about love.
